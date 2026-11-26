@@ -1,0 +1,20 @@
+name = "SplitWindows"
+defaultTargets = ["SplitWindows"]
+
+[leanOptions]
+# mathlib's syntax linters, each finding an error under `lake build --wfail`
+weak.linter.mathlibStandardSet = true
+# munch is MIT-licensed and its sources carry no copyright header, which this linter requires
+weak.linter.style.header = false
+
+[[require]]
+name = "SplitPoints"
+path = "../../split-points/lean"
+
+[[require]]
+name = "mathlib"
+scope = "leanprover-community"
+rev = "v4.36.0"
+
+[[lean_lib]]
+name = "SplitWindows"

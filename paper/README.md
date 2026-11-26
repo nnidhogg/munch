@@ -63,6 +63,13 @@ and the streaming encoder ships in matisse as `Stream_encoder`.
 The markdown reports are the accessible form, linked from the README and kept next to the implementation they describe;
 they carry the same claims but not every formal qualification, so where the two differ this directory is authoritative.
 
+The first two reports are formalized in Lean 4 beside their sources: `split-points/lean/` proves most of
+arXiv:2608.03473v5, and `split-windows/lean/`, which builds on it, proves the mathematics of arXiv:2608.09761v4, its
+statements about words and automata with the correctness of every reduction, the length bounds and the state counts.
+Neither proves a complexity class, a running time or a measurement. Each project's `COVERAGE.md` maps the paper items it
+formalizes to their declarations and lists what is out of scope, and each project's `scripts/verify.sh` builds the
+proofs and checks that they rest on no axiom beyond `propext`, `Classical.choice` and `Quot.sound`.
+
 ## Building
 
 ```
