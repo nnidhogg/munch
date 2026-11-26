@@ -23,6 +23,9 @@
 /paper/**/*.toc
 !/paper/figures/*.pdf
 
+# Lake's build and package directory of each Lean formalization beside its paper
+/paper/**/lean/.lake
+
 # Python bytecode from the probe analysis scripts.
 __pycache__/
 *.pyc
