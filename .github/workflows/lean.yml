@@ -1,0 +1,84 @@
+name: Lean
+
+# Only when a formalization changes, on a push to master, a pull request into it, or a dispatch by hand: every
+# manuscript statement of the split-points and split-windows formalizations builds with no warning, no source holds an
+# excluded word, every theorem rests on propext, Classical.choice and Quot.sound alone, and the recorded statements and
+# coverage are unchanged.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "master" ]
+    paths: [ "paper/split-points/lean/**", "paper/split-windows/lean/**", ".github/workflows/lean.yml" ]
+  pull_request:
+    branches: [ "master" ]
+    paths: [ "paper/split-points/lean/**", "paper/split-windows/lean/**", ".github/workflows/lean.yml" ]
+
+jobs:
+  verify-lean:
+    runs-on: ubuntu-24.04
+
+    # A run without the cache fetches the toolchain and mathlib's build before it elaborates both developments, so the
+    # job states a generous bound.
+    timeout-minutes: 120
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # elan with its toolchain and the packages the manifests pin, mathlib's build included, are kept in the Actions
+      # cache under the toolchain and the manifests; the two developments themselves are built on every run.
+      - name: Restore elan and the Lean packages
+        id: lean
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan
+            paper/split-points/lean/.lake/packages
+          key: lean-${{ hashFiles('paper/*/lean/lean-toolchain', 'paper/*/lean/lake-manifest.json') }}
+
+      # elan 4.2.4, the version the READMEs name, pinned by digest: elan-init.sh only downloads this installer, and
+      # always from the latest release.
+      - name: Install elan and the toolchain
+        if: steps.lean.outputs.cache-hit != 'true'
+        run: |
+          curl -sSfL -o elan.tar.gz \
+                https://github.com/leanprover/elan/releases/download/v4.2.4/elan-x86_64-unknown-linux-gnu.tar.gz
+          echo "42b94d4244e8353142c456ec0e4ca6528fd898a6c604d4059f494e706e431f63  elan.tar.gz" | sha256sum -c -
+          tar xzf elan.tar.gz
+          ./elan-init -y --no-modify-path --default-toolchain "$(cat paper/split-points/lean/lean-toolchain)"
+
+      - name: Put elan on the path
+        run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch mathlib's build
+        run: |
+          cd paper/split-points/lean
+          lake exe cache get
+
+      # The split-windows formalization builds on the split-points one by path and its manifest pins the same
+      # revisions, so its packages directory is a link to the split-points one, as its README describes.
+      - name: Share the packages with the split-windows formalization
+        run: |
+          mkdir -p paper/split-windows/lean/.lake
+          ln -s ../../../split-points/lean/.lake/packages paper/split-windows/lean/.lake/packages
+
+      - name: Verify the split-points formalization
+        run: |
+          cd paper/split-points/lean
+          sh scripts/verify.sh
+
+      - name: Verify the split-windows formalization
+        run: |
+          cd paper/split-windows/lean
+          sh scripts/verify.sh
+
+      # verify.sh rewrites the input records and the statements, while coverage.py --check fails it on a COVERAGE.md or
+      # Audit.lean that differs from what it generates, so the committed records must be exactly what this run wrote.
+      - name: Verify the committed records match
+        run: |
+          git diff --exit-code \
+                paper/split-points/lean/checks/inputs.sha256 paper/split-points/lean/checks/statements.txt \
+                paper/split-windows/lean/checks/inputs.sha256 paper/split-windows/lean/checks/statements.txt
