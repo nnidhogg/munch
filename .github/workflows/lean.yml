@@ -26,13 +26,13 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # elan with its toolchain and the packages the manifests pin, mathlib's build included, are kept in the Actions
       # cache under the toolchain and the manifests; the two developments themselves are built on every run.
       - name: Restore elan and the Lean packages
         id: lean
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.elan

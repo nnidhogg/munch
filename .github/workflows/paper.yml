@@ -19,7 +19,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install a LaTeX toolchain
         run: |
@@ -33,19 +33,19 @@ jobs:
         run: make -C paper
 
       - name: Upload the split-points report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: split-points
           path: paper/split-points/split-points.pdf
 
       - name: Upload the split-windows report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: split-windows
           path: paper/split-windows/split-windows.pdf
 
       - name: Upload the panic-mode report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: panic-mode
           path: paper/panic-mode/panic-mode.pdf
