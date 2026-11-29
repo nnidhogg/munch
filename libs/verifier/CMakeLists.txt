@@ -13,6 +13,7 @@ add_library(${PROJECT_NAME}
         src/trie_chain.cpp
         src/verifier.cpp
         src/verifier_decisions.cpp
+        src/vocabulary_window.cpp
         src/window_density.cpp
 )
 
@@ -60,6 +61,7 @@ if (MUNCH_BUILD_TESTS)
             tests/token_automaton_test.cpp
             tests/trie_chain_test.cpp
             tests/verifier_test.cpp
+            tests/vocabulary_window_test.cpp
             tests/window_density_test.cpp
     )
 

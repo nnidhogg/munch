@@ -1292,6 +1292,80 @@ const auto dense{std::get<verifier::Dense_windows>(verifier::window_density(pair
 dense.bound;  // 2: with Q_s = 0 every window of two bytes is certified
 ```
 
+`verifier::vocabulary_window(tokens)` and `verifier::shortest_vocabulary_window(tokens, budget)` of
+`munch/verifier/vocabulary_window.hpp` decide certified split windows for a finite vocabulary given as a list of words
+and scanned by maximal munch, the scan of `trie_chain(tokens, tokens)`: at each token start the longest token that is a
+prefix of the rest of the input. A window (W, o) they return is certified, in every completely tokenizable input
+containing W the token covering the occurrence's final byte beginning o bytes into it, and witnessed, some completely
+tokenizable input containing it, and both answers are exact where `shortest_split_window()` answers for the cloud model.
+Both run on the committed scanner of the tokens' trie, whose states are the token prefixes, N of them with the empty
+one, for K the longest token's length: a state is the pending token prefix, the text since the last boundary the scanner
+has committed, and a step that leaves the trie cuts off the text's longest token prefix, the maximal-munch token on
+every continuation, through one fallback per node, and fails when there is none. W is a window exactly when the scanner
+brings every state through it, the failing scans dropped, to one state p that is no longer than W and forced, its last
+byte covered from its own start on every continuation that completes it, and o is then |W| - |p|. Every token is forced,
+and when every symbol is a token exactly the tokens are.
+
+`shortest_vocabulary_window()` decides every finite vocabulary by a breadth-first search over the pairs of such an image
+and the window's length capped at K, the symbols ascending, so the window returned is the least in symbol order among
+the shortest, and the search's exhaustion proves that none exists. With s >= 2 symbols it meets at most
+(s^K - 1)/(s - 1) + N 2^(K - 1) nodes, exponential in K alone, so it takes a budget of nodes,
+`shortest_vocabulary_window_budget` by default, and returns `Outcome::budget` when it runs out, as
+`shortest_split_window()` does. Over two symbols, with every word of r symbols and any words of r + 1 symbols, a
+shortest window, when one exists, has at most 2r^2 symbols for r up to 3, where the tests decide every such dictionary,
+and every word of r + 1 symbols but a^(r+1), for a symbol a, gives one of exactly 2r^2 symbols for r up to 6, as the
+tests check. The cloud model refuses the windows there: on each of the 256 such dictionaries over {a, b} at r = 2,
+`shortest_split_window()` on the tokens' trie certifies no window, while over every word of two symbols and every word
+of three but aaa the search finds aaabbaaa at origin 7. Biskup and Plandowski's extremal binary Huffman code with
+longest codewords of r + 1 symbols has shortest synchronizing strings of 2r^2 - 1 symbols, one fewer (*Shortest
+synchronizing strings for Huffman codes*, Theoretical Computer Science 410, 2009, Theorem 21).
+
+`vocabulary_window()` decides the vocabularies whose scanner never fails, every input over the symbols beginning a
+completely tokenizable input, in polynomial time: among them those in which every symbol is a token, as in forward
+maximum matching over a dictionary that holds every character, those of every word of r symbols and any words of r + 1
+symbols, and the maximal prefix codes. There a window exists exactly when some word brings every state to one. The
+decision reads K copies of the least symbol, which leaves at most K states, of every two one a proper suffix of the
+other, merges the two longest by a breadth-first search over such nested pairs, at most (N - 1)(K - 1) of them, until
+one state is left, and extends that state to a token. The answer is a `Merged_window`, certified and witnessed, of at
+most (N - 1)(K - 1)^2 + 2K - 1 symbols and not necessarily shortest, or an `Unmerged_pair` of two token prefixes that no
+word brings together, which proves that no window exists, or, for an empty vocabulary, which has no window, two empty
+prefixes; the searches take O(s N K^2) scanner steps. A nonempty vocabulary whose scanner can fail is refused with the
+first `Failing_step`, a token prefix and a symbol that together begin no completely tokenizable input, since merging
+decides nothing there: over the one token abc the states a and ab never merge, yet a is a window at origin 0, which
+`shortest_vocabulary_window()` finds. A shortest window is left to the search.
+
+`vocabulary_window(tokens, alphabet)` and `shortest_vocabulary_window(tokens, alphabet, budget)` read the tokens over an
+alphabet of characters, UTF-8 text with each character once, as `ripple_radius(merges, alphabet)` reads its merges: the
+symbols are the alphabet's characters in its order and the inputs the strings over them, the shortest window has the
+fewest characters, and the window and the pair are spelled in UTF-8 with the origin in bytes. Over the bytes a
+vocabulary holding a character beyond ASCII can fail, at a continuation byte, which begins no token, among others; over
+its characters it reads no continuation byte alone, and `vocabulary_window(tokens, alphabet)` decides it when the
+scanner over the characters never fails. Over the characters U+0000 to U+007F in ascending order the overloads return
+what the byte overloads return, to the byte, when the alphabet holds exactly the bytes the tokens hold. An empty token,
+a spelling held twice, a character the alphabet holds twice and a token holding a character outside it are refused with
+`std::invalid_argument`:
+
+```cpp
+#include "munch/verifier/vocabulary_window.hpp"
+
+const std::vector<std::string> tokens{"aa", "ab", "ba", "bb", "aab", "aba", "abb", "baa", "bab", "bba", "bbb"};
+
+const auto shortest{verifier::shortest_vocabulary_window(tokens)};  // aaabbaaa at origin 7, 2r^2 letters at r = 2
+const auto merged{std::get<verifier::Merged_window>(verifier::vocabulary_window(tokens))};
+
+merged.window;  // "aaabbaaaa" at origin 7, merged in polynomial time and one letter longer
+
+const std::vector<std::string> unary{"a", "aa"};
+const std::vector<std::string> one{"abc"};
+const std::vector<std::string> wide{"é"};
+
+verifier::vocabulary_window(unary);         // Unmerged_pair aa and a: a run of a's leaves its parity open
+verifier::shortest_vocabulary_window(one);  // a at origin 0: every a of a completely tokenizable input begins abc
+verifier::vocabulary_window(one);           // Failing_step from the empty prefix on b, which begins no token
+verifier::vocabulary_window(wide);          // Failing_step from the empty prefix on the continuation byte 0xA9
+verifier::vocabulary_window(wide, "é");     // Merged_window é at origin 0
+```
+
 That certificate is exact and, for the same reason, fragile: one string literal, comment, or whitespace run whose
 interior admits the candidate byte disqualifies it, which is enough to leave a conventional token set certifying
 nothing. Since the tokens responsible are usually the ones a parser throws away, `set_ignored_tokens()` lets a builder

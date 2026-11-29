@@ -12,8 +12,9 @@
 namespace munch::dfa
 {
 /**
- * @brief What shortest_split_window() found: a shortest certified window, a proof that none exists, or an exhausted
- *        budget.
+ * @brief What a search for a shortest certified window found, shortest_split_window()'s over the cloud model or
+ *        verifier::shortest_vocabulary_window()'s over a vocabulary: a shortest certified window, a proof that none
+ *        exists, or an exhausted budget.
  */
 struct Shortest_window
 {
@@ -28,7 +29,8 @@ struct Shortest_window
         found,
 
         /**
-         * @brief No window of any length is certified.
+         * @brief No window of any length is certified, or, for verifier::shortest_vocabulary_window(), certified and
+         *        contained in some completely tokenizable input.
          */
         none,
 
@@ -44,8 +46,9 @@ struct Shortest_window
     Outcome outcome{Outcome::none};
 
     /**
-     * @brief A shortest window is_split_window() certifies, when one was found; its bytes are one representative per
-     *        class of bytes the tables do not tell apart.
+     * @brief A shortest certified window, when one was found: for shortest_split_window() one is_split_window()
+     *        certifies, its bytes one representative per class of bytes the tables do not tell apart, and for
+     *        verifier::shortest_vocabulary_window() one certified and contained in some completely tokenizable input.
      */
     std::string window{};
 

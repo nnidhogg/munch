@@ -375,6 +375,14 @@ outside the moves is the inventory that `dfa::anchor_free_span()` and `Lexer::an
 `std::pair<std::string_view, std::size_t>`, so its entries name `.window` and `.origin` where they named `.first` and
 `.second`.
 
+Two decisions over a finite vocabulary joined that surface in 3.3.0, each with an overload over an alphabet of
+characters: `verifier::vocabulary_window()`, whether a vocabulary scanned by maximal munch whose scanner never fails has
+a certified split window that some completely tokenizable input contains, decided in polynomial time with a window of
+polynomial length or two token prefixes that no word brings together, or, for an empty vocabulary, which has no window,
+two empty prefixes; and `verifier::shortest_vocabulary_window()`, a shortest such window for every finite vocabulary, or
+the proof that none exists, by an exact search exponential in the longest token's length alone under a budget of search
+nodes, whose exhaustion it reports, where `shortest_split_window()` answers for the cloud model.
+
 The supported platform is 64-bit Linux with GCC 13 or Clang 19 and newer, which is exactly what CI builds and tests on
 x86-64 and ARM64, so both signednesses of plain `char` are exercised, and sanitizes and fuzzes on x86-64. Other
 platforms, 32-bit ones included, may work but carry no promise; macOS specifically is known not to build, because
