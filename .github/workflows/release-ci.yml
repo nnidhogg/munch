@@ -1,7 +1,8 @@
 name: Release CI
 
 # The release CI: coverage, the address, undefined-behavior and thread sanitizers, and the long fuzz runs, on a dispatch
-# by hand, on every version tag, and weekly over master.
+# by hand, on every version tag, and weekly over master. The coverage and sanitizer runs each split the tests into
+# shards run as parallel jobs, and the coverage job merges the shards' coverage into one report.
 on:
   workflow_dispatch:
   push:
@@ -13,9 +14,18 @@ jobs:
   build-and-test:
     runs-on: ubuntu-24.04
 
+    # The instrumented suite is slow, so each shard states the six hours a GitHub-hosted runner allows.
+    timeout-minutes: 360
+
     permissions:
       contents: read
-      pull-requests: write
+
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [ 1, 2, 3, 4 ]
+
+    name: build-and-test (shard ${{ matrix.shard }} of 4)
 
     steps:
       - name: Print OS details
@@ -55,12 +65,14 @@ jobs:
           cd build
           cmake --build .
 
+      # -I shard,,4 runs every fourth test from the shard's number on, so the four shards together run every test once,
+      # besides the setup of a fixture, which ctest adds to each shard whose tests require it.
       - name: Run tests with CTest
         run: |
           cd build
-          ctest -j4 --output-on-failure
+          ctest -j4 --output-on-failure -I ${{ matrix.shard }},,4
 
-      - name: Generate code coverage report
+      - name: Record the shard's coverage
         run: |
           cd build
 
@@ -76,14 +88,55 @@ jobs:
             --exclude '(.*/)?CMakeFiles/.*'
           )
 
-          gcovr --root .. --gcov-executable gcov --xml-pretty --output coverage.xml "${EXCLUDES[@]}"
-          gcovr --root .. --gcov-executable gcov --html --html-details --output coverage.html "${EXCLUDES[@]}"
-          gcovr --root .. --gcov-executable gcov --txt-metric branch --print-summary "${EXCLUDES[@]}"
+          gcovr --root .. --gcov-executable gcov --json --output coverage-${{ matrix.shard }}.json "${EXCLUDES[@]}"
+
+      - name: Keep the shard's coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-${{ matrix.shard }}
+          path: build/coverage-${{ matrix.shard }}.json
+
+  coverage:
+    needs: build-and-test
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcovr
+
+      - name: Check gcovr version
+        run: |
+          gcovr --version
+
+      - name: Fetch the shards' coverage
+        uses: actions/download-artifact@v8
+        with:
+          pattern: coverage-*
+          path: coverage
+          merge-multiple: true
+
+      # The shards' files hold their paths relative to the root, the checkout, which also gives the detailed report its
+      # sources.
+      - name: Generate code coverage report
+        run: |
+          gcovr --root . --add-tracefile 'coverage/coverage-*.json' --xml-pretty --output coverage.xml
+          gcovr --root . --add-tracefile 'coverage/coverage-*.json' --html --html-details --output coverage.html
+          gcovr --root . --add-tracefile 'coverage/coverage-*.json' --txt-metric branch --print-summary
 
       - name: Upload coverage reports to Codecov
         uses: codecov/codecov-action@v7
         with:
-          files: build/coverage.xml
+          files: coverage.xml
+          disable_search: true
           flags: unittests
           fail_ci_if_error: true
           token: ${{ secrets.CODECOV_TOKEN }}
@@ -97,6 +150,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        name: [ address-undefined, thread ]
+        shard: [ 1, 2 ]
         include:
           # Address and undefined-behavior sanitizers watch the table arithmetic; the thread sanitizer watches
           # the parallel scan.
@@ -105,7 +160,7 @@ jobs:
           - name: thread
             flags: -fsanitize=thread
 
-    name: sanitize (${{ matrix.name }})
+    name: sanitize (${{ matrix.name }}, shard ${{ matrix.shard }} of 2)
 
     steps:
       - name: Checkout code
@@ -131,10 +186,12 @@ jobs:
           cd build
           cmake --build .
 
+      # -I shard,,2 runs every second test from the shard's number on, so the two shards together run every test once,
+      # besides the setup of a fixture, which ctest adds to each shard whose tests require it.
       - name: Run tests with CTest
         run: |
           cd build
-          ctest -j4 --output-on-failure
+          ctest -j4 --output-on-failure -I ${{ matrix.shard }},,2
 
   fuzz:
     runs-on: ubuntu-24.04

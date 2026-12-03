@@ -113,7 +113,7 @@ if (MUNCH_BUILD_TESTS)
             gtest_main
     )
 
-    add_test(NAME ${PROJECT_NAME}_tests COMMAND ${PROJECT_NAME}_tests)
+    gtest_discover_tests(${PROJECT_NAME}_tests TEST_PREFIX ${PROJECT_NAME}_tests.)
 
     # The command's own tests run the program built beside them.
     add_dependencies(${PROJECT_NAME}_tests ${PROJECT_NAME}_cli)

@@ -41,6 +41,9 @@ add_compile_options(
 option(MUNCH_BUILD_TESTS "Build tests for munch" ${MUNCH_IS_TOP_LEVEL})
 if (MUNCH_BUILD_TESTS)
     enable_testing()
+
+    # Each GoogleTest case is its own CTest test, so ctest -j spreads the cases of one test program across the CPUs.
+    include(GoogleTest)
 endif ()
 
 option(MUNCH_BUILD_BENCHMARK "Build the throughput benchmark for munch" ${MUNCH_IS_TOP_LEVEL})
