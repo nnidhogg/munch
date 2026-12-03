@@ -318,28 +318,32 @@ resolved at its own end where the policy's delay allows and at a later cut or th
 `verifier::ripple_radius()`, how far a byte prepended to an input can change the tokens canonical byte-pair encoding
 gives it, finite with the mirrored constant and, for each that is positive, an input attaining it, or infinite with the
 first effective self-pair, the live overlap graph up to the token boundaries the two encodings share, in O(n^2) expected
-time, n the table's size; and `verifier::token_automaton()`, the token automaton of canonical byte-pair encoding over a
-merge table, built once, on which an overload of `miscovering()` decides a window certificate without building the merge
-tower. An overload of each of `merge_tower()`, `token_automaton()` and `ripple_radius()` over an alphabet of characters,
-read as their UTF-8 bytes, joined it too, so that a character-level merge table such as SentencePiece's has the tower,
-the automaton and the radius, counted in bytes. A third overload of `token_automaton()`, over an encoder's canonical
-tokens and pairs, joined it with `verifier::encoder_divergence()`, so that a window certificate is decided for an
-encoder no merge table reproduces, such as SentencePiece's loop where products share a score, and two encoders are
-compared, with a string of at most 2L - 1 bytes they segment apart when they differ. `verifier::piece_set()` joined it
-with `verifier::piece_cut()`, so that the cuts of every segmenter whose tokens are pieces of a finite set, Unigram's
-Viterbi pass among them, are read off the vocabulary alone: a position that no occurrence of a piece straddles is a
-boundary of every segmentation, found in one pass over an input, and a window decides its cut for every string it occurs
-in. Three functions over a merge table joined it beside them: `verifier::rule_ceilings()`, the ceilings on the table's
-radii read off its merges and its two right radii found exactly by chains of rules; `verifier::chunk_plan()`, which
-plans an input's chunks for workers that each scan, encode or segment their chunk alone, each cut with the evidence that
-licenses it, a supplied boundary, a certified window, the uniform window of the pinned-byte theorem or, over a piece
-set, a position no piece straddles; and `verifier::window_density()`, whether the table's last-byte windows are dense,
-with the density bound or a loop whose powers avoid every certified window. So did the `--repairs` option of
-`munch-audit`, which, where a condition certifies no byte, tries every byte as a visible token of its own and, unless it
-already certifies once the discarded tokens are deleted, as a discarded one, and reports each that certifies once added;
-the `--window-pattern` option of `munch-audit`, which decides whether every window a pattern of bytes and wildcards
-stands for certifies at one origin; the `--windows-modulo` option of `munch-audit`, which, where a condition certifies
-no byte once the discarded tokens are deleted, reports the windows that certify a cut that way and not exactly; and the
+time, n the table's size, while the bits of its two adjacency tables, a quarter byte for each pair of canonical tokens,
+come to at most `verifier::ripple_radius_adjacency_budget`, 2^32 bytes, as on GPT-2's and cl100k_base's tables without
+their merges of equal parts and the merges built on them, and past the budget, as on o200k_base's, in O(n + L S^2), S
+the canonical tokens' total length and L the longest one's, quadratic in n over tokens of bounded length; and
+`verifier::token_automaton()`, the token automaton of canonical byte-pair encoding over a merge table, built once, on
+which an overload of `miscovering()` decides a window certificate without building the merge tower. An overload of each
+of `merge_tower()`, `token_automaton()` and `ripple_radius()` over an alphabet of characters, read as their UTF-8 bytes,
+joined it too, so that a character-level merge table such as SentencePiece's has the tower, the automaton and the
+radius, counted in bytes. A third overload of `token_automaton()`, over an encoder's canonical tokens and pairs, joined
+it with `verifier::encoder_divergence()`, so that a window certificate is decided for an encoder no merge table
+reproduces, such as SentencePiece's loop where products share a score, and two encoders are compared, with a string of
+at most 2L - 1 bytes they segment apart when they differ. `verifier::piece_set()` joined it with
+`verifier::piece_cut()`, so that the cuts of every segmenter whose tokens are pieces of a finite set, Unigram's Viterbi
+pass among them, are read off the vocabulary alone: a position that no occurrence of a piece straddles is a boundary of
+every segmentation, found in one pass over an input, and a window decides its cut for every string it occurs in. Three
+functions over a merge table joined it beside them: `verifier::rule_ceilings()`, the ceilings on the table's radii read
+off its merges and its two right radii found exactly by chains of rules; `verifier::chunk_plan()`, which plans an
+input's chunks for workers that each scan, encode or segment their chunk alone, each cut with the evidence that licenses
+it, a supplied boundary, a certified window, the uniform window of the pinned-byte theorem or, over a piece set, a
+position no piece straddles; and `verifier::window_density()`, whether the table's last-byte windows are dense, with the
+density bound or a loop whose powers avoid every certified window. So did the `--repairs` option of `munch-audit`,
+which, where a condition certifies no byte, tries every byte as a visible token of its own and, unless it already
+certifies once the discarded tokens are deleted, as a discarded one, and reports each that certifies once added; the
+`--window-pattern` option of `munch-audit`, which decides whether every window a pattern of bytes and wildcards stands
+for certifies at one origin; the `--windows-modulo` option of `munch-audit`, which, where a condition certifies no byte
+once the discarded tokens are deleted, reports the windows that certify a cut that way and not exactly; and the
 `--obstruction` option of `munch-audit`, an experimental diagnostic which, where a condition certifies no byte, names
 the degree and group of the verifier's relation monoid and the phase the group counts, the parity of a run of a's under
 maximal munch over aa and a, the lack of a relation of rank one being the obstruction proved for prefix codes and

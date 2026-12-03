@@ -1057,14 +1057,24 @@ copies' covering tokens differ, each with a prepended input attaining it when it
 every pair ending both copies at a token end, a token boundary the two encodings share, past which they agree; every
 other pair has a copy inside its token, so only the other copy branches, and it begins only a token whose spelling and
 the bytes the inside copy has still to read are one a prefix of the other, as every step on the way to a shared boundary
-does. With S the total length of the canonical tokens, V their number and T the size of the table and of the character
-alphabet when one is supplied, that live graph has O(S^2) steps and the whole call takes O(T + S^2) expected time, its
-hash lookups taking constant time on average, quadratic in the table's size, since its pairs are hashed and whether two
-canonical tokens encode as themselves is read off the merges of each one's own run in fewer steps than they have bytes.
-`verifier::Overlap_graph::stopped` as the last argument of `verifier::ripple_radius_with_graph(merges, graph)` or
-`ripple_radius_with_graph(merges, alphabet, graph)` explores the stopped graph whole, every token beginning with the
-byte read, with the same decision to the byte in O(T + S^2 + V^2 S), cubic; the part of the product of the two copies
-that the sources reach is cubic as well, and the product expanded whole is quartic.
+does. With S the total length of the canonical tokens, V their number, L the longest one's length and T the size of the
+table and of the character alphabet when one is supplied, that live graph has O(S^2) steps and the whole call takes
+O(T + S^2) expected time, its hash lookups taking constant time on average, quadratic in the table's size, since its
+pairs are hashed and whether two canonical tokens encode as themselves is read off the merges of each one's own run in
+fewer steps than they have bytes and kept in two tables of a bit for every pair of canonical tokens. Their bits come to
+ceil(V^2 / 4) bytes, and when that is more than `verifier::ripple_radius_adjacency_budget`, 2^32 bytes, past 2^17
+canonical tokens, the call keeps none and reads each adjacency each time a copy at a token end may begin a token, in
+O(T + L S^2) expected time, quadratic in the table's size over tokens of bounded length and cubic at worst, in
+O(T + S^2) space either way. Without their merges of equal parts and the merges built on them, which hold an effective
+self-pair, GPT-2's and cl100k_base's tables, 47,598 and 95,491 canonical tokens, keep the tables, and o200k_base's,
+194,227, whose tables would take 9.43 GB, reads the traces. `verifier::Overlap_graph::stopped` as the last argument of
+`verifier::ripple_radius_with_graph(merges, graph)` or `ripple_radius_with_graph(merges, alphabet, graph)` explores the
+stopped graph whole, every token beginning with the byte read, with the same decision to the byte in O(T + S^2 + V^2 S)
+expected time with the tables and O(T + L (S^2 + V^2 S)) reading the traces, over O(S^2 + V^2 S) steps, a number cubic
+in the table's size, and `verifier::ripple_radius_with_budget(merges, graph, budget)` or
+`ripple_radius_with_budget(merges, alphabet, graph, budget)`, taking a budget after the graph, keeps the tables up to
+another size, the decision the same to the byte either way; the part of the product of the two copies that the sources
+reach has cubically many steps as well, and the product expanded whole quartically many.
 [benchmarks.md](benchmarks.md#the-origin-radius-on-gpt-2s-prefixes) times it on GPT-2's prefixes. The overlap graph
 decides the radius for any table and a polynomial computation decides it in the number of merges under the ordering
 condition; on the tables munch takes the two answer alike, so one function serves both. It refuses what `merge_tower()`

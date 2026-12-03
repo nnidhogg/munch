@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <format>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <optional>
 #include <random>
@@ -1493,6 +1494,41 @@ void expect_graphs_alike(
 }
 
 /**
+ * @brief Checks that a table is decided alike over either graph with its adjacencies kept in the two tables and read
+ *        off the traces each time they are asked, every value and witness to the byte.
+ * @param merges The merge table in rank order, admissible.
+ * @param reading How the texts are read.
+ * @param alphabet The alphabet, UTF-8, read over the characters only.
+ * @param context The table checked, for the failure messages.
+ */
+void expect_adjacencies_alike(
+        const std::vector<Merge>& merges, const Reading reading, const std::string_view alphabet,
+        const std::string& context)
+{
+    const auto decided{[&](const Overlap_graph graph, const std::size_t budget) {
+        if (reading == Reading::characters)
+        {
+            return ripple_radius_with_budget(merges, alphabet, graph, budget);
+        }
+
+        return ripple_radius_with_budget(merges, graph, budget);
+    }};
+
+    // Every table's adjacency tables fit the largest budget, and none with a canonical token fits zero bytes.
+    constexpr auto tables{std::numeric_limits<std::size_t>::max()};
+    constexpr std::size_t traces{0};
+
+    for (const auto graph : {Overlap_graph::live, Overlap_graph::stopped})
+    {
+        const auto tabled{decided(graph, tables)};
+
+        const auto traced{decided(graph, traces)};
+
+        EXPECT_EQ(written(tabled), written(traced)) << context;
+    }
+}
+
+/**
  * @brief Returns the rank of a table's first effective self-pair as the reference encoder finds it: the lowest rank of
  *        a merge with equal parts whose two copies the merges before it encode as two tokens.
  * @param merges The merge table in rank order.
@@ -2230,6 +2266,53 @@ TEST(Ripple_radius_test, On_every_universe_of_both_fixtures_the_live_graph_decid
     EXPECT_EQ(decided, 5174U);
 }
 
+TEST(Ripple_radius_test, On_every_universe_of_both_fixtures_the_adjacency_tables_decide_as_the_traces_read_each_time)
+{
+    const std::vector<std::pair<std::string, Reading>> fixtures{
+            {"ripple_reference.txt", Reading::bytes},
+            {"ripple_character_reference.txt", Reading::characters}};
+
+    std::size_t decided{0};
+
+    for (const auto& [name, reading] : fixtures)
+    {
+        std::ifstream file{std::string{SOURCE_DIR} + "/libs/verifier/tests/data/" + name};
+
+        ASSERT_TRUE(file.is_open()) << name;
+
+        Fixture_check check{.reading = reading};
+
+        for (std::string line{}; std::getline(file, line);)
+        {
+            std::istringstream fields{line};
+
+            std::string kind{};
+
+            if (!(fields >> kind) || kind != "universe")
+            {
+                continue;
+            }
+
+            start_universe(check, fields, line);
+
+            const auto over_characters{reading == Reading::characters};
+
+            const auto refusal{over_characters ? refusal_over(check.merges, check.alphabet) : refusal_of(check.merges)};
+
+            if (!refusal.empty())
+            {
+                continue;
+            }
+
+            ++decided;
+
+            expect_adjacencies_alike(check.merges, reading, check.alphabet, line);
+        }
+    }
+
+    EXPECT_EQ(decided, 5174U);
+}
+
 TEST(Ripple_radius_test, The_tables_these_tests_name_are_decided_alike_over_the_live_and_the_stopped_graph)
 {
     const std::vector<std::vector<Merge>> over_bytes{
@@ -2404,18 +2487,24 @@ TEST(Ripple_radius_test, The_family_of_4m_merges_is_explored_in_its_cubic_stoppe
 }
 
 TEST(Ripple_radius_test,
-     The_steps_are_zero_on_the_empty_table_and_a_self_pair_and_a_part_the_vocabulary_does_not_carry_is_refused_first)
+     The_steps_are_zero_on_the_empty_table_and_a_self_pair_at_any_rank_and_a_part_not_carried_is_refused_first)
 {
     const std::vector<Merge> empty{};
 
     const std::vector<Merge> self_pair{{.left = "a", .right = "a"}};
 
+    // The first effective self-pair is the second merge, so its rank is 1 and the steps are still none.
+    const std::vector<Merge> later_self_pair{{.left = "a", .right = "b"}, {.left = "c", .right = "c"}};
+
     const std::vector<Merge> unavailable{{.left = "a", .right = "a"}, {.left = "zz", .right = "b"}};
+
+    ASSERT_EQ(written(ripple_radius(later_self_pair)), "infinite 1");
 
     for (const auto graph : {Overlap_graph::live, Overlap_graph::stopped})
     {
         EXPECT_EQ(overlap_graph_steps(empty, graph), 0U);
         EXPECT_EQ(overlap_graph_steps(self_pair, graph), 0U);
+        EXPECT_EQ(overlap_graph_steps(later_self_pair, graph), 0U);
         EXPECT_THROW(std::ignore = overlap_graph_steps(unavailable, graph), std::invalid_argument);
     }
 }

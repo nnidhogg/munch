@@ -93,6 +93,20 @@ enum class Overlap_graph : std::size_t
 };
 
 /**
+ * @brief The adjacency budget of ripple_radius() unless ripple_radius_with_budget() is given another, 2^32 bytes: the
+ *        most bytes the bits of the two adjacency tables come to, as for the tables of up to 2^17 canonical tokens.
+ *
+ * The tables hold two bits for every pair of the V canonical tokens, which come to ceil(V^2 / 4) bytes, and are kept
+ * when that is at most the budget; each is a std::vector<bool>, whose storage the standard library rounds up to whole
+ * words. They keep each adjacency once read; past the budget each adjacency is read off the traces whenever it is
+ * asked. Without their merges of equal parts and the merges built on them, which hold an effective self-pair, the
+ * budget keeps the tables for GPT-2's table, 47,598 canonical tokens, and cl100k_base's, 95,491 and 2.28 GB, and reads
+ * the traces for o200k_base's, 194,227, whose tables' bits would come to 9.43 GB; without them the call peaks at 8.24
+ * GB of address space.
+ */
+inline constexpr std::size_t ripple_radius_adjacency_budget{std::size_t{1} << 32U};
+
+/**
  * @brief Decides the origin radius of a byte-pair table, the lookbehind of canonical byte-pair encoding: how far a byte
  *        prepended to an input can change the tokens of the input.
  *
@@ -155,17 +169,29 @@ enum class Overlap_graph : std::size_t
  * tokens, in |R| steps and their number: the shorter are listed, ascending, at the node the path that spells R reaches
  * short of its last byte, and the longer at its end, and the lists of the tokens spelled on each node's path hold at
  * most L S tokens together, L the longest token's length. Each usefulness and each adjacency takes at most as many
- * steps of the traces as its two tokens have bytes, less one, so the usefulnesses take O(T) steps together and the at
- * most V^2 adjacencies fewer than 2 V S. With each step's pair interned in a hash table of node numbers at most half
- * full, the choices beside each position kept in a hash map, each adjacency in a table of two bits for every pair of
- * canonical tokens and each step stored as the node it reaches, in blocks of one fixed size that no node's steps
- * straddle, the live graph is explored in O(S^2) space and expected time and the stopped graph in O(S^2 + V^2 S), the
- * hash lookups taking constant time on average. A pair holds each copy's token number and the bytes it has read in 32
- * bits, for a table of fewer than 2^32 tokens, the symbols and the merges together, each shorter than 2^32 bytes, and a
- * node's number in 32 bits, the graph refused past 2^32 - 1 nodes. S and V are at most twice the table's size T, the
- * lengths of its merges' parts summed. The whole call takes expected time quadratic in T, O(T + S^2), and space O(T +
- * S^2); over the stopped graph it takes expected time cubic in T, O(T + S^2 + V^2 S), and space the same, where the
- * whole product takes quartic time.
+ * steps of the traces as its two tokens have bytes, less one, so the usefulnesses take O(T) steps together. An
+ * adjacency is asked each time a copy at a token end may begin a token, and the asks number at most the bounds on the
+ * steps, which count every token a copy may begin, adjacent to the token it ended or not. When two tables of a bit for
+ * every pair of canonical tokens, whose bits come to ceil(V^2 / 4) bytes, fit ripple_radius_adjacency_budget's 2^32
+ * bytes, as they do for V up to 2^17, each adjacency is read once and kept in them, the at most V^2 adjacencies taking
+ * fewer than 2 V S steps of the traces; past the budget each is read off the traces whenever it is asked, in at most
+ * 2 L - 1. The exploration is depth-first. It holds the steps of the pairs on its path, decides a pair live, one
+ * leading to a pair ending both copies, when the last of its steps is followed, and stores the steps between live pairs
+ * alone: a step back to a pair on the path closes a cycle, every step of a cycle is marked, and a live pair on one
+ * would make the marked part cyclic, so every pair a live pair steps to is decided before it. The live pairs are then
+ * numbered in the order a breadth-first search from the sources finds them, which is their order in such a search of
+ * the whole graph, every pair with a step into a live pair being live, and the first step in that order to attain each
+ * constant gives its attaining input. With the pairs held in blocks of one fixed size, so that growing them copies one
+ * block at most, each step's pair interned in a hash table of node numbers at most half full and the choices beside
+ * each position kept in a hash map, the live graph is explored in O(S^2) space and the stopped graph in O(S^2 + V^2 S),
+ * and in that expected time with the tables or L times it reading the traces, the hash lookups taking constant time on
+ * average. A pair holds each copy's token number and the bytes it has read in 32 bits, for a table of fewer than 2^32
+ * tokens, the symbols and the merges together, each shorter than 2^32 bytes, and a node's number in 32 bits, the graph
+ * refused past 2^32 - 1 nodes. S and V are at most twice the table's size T, the lengths of its merges' parts summed.
+ * The whole call takes space O(T + S^2) and expected time O(T + S^2) with the tables, quadratic in T, or O(T + L S^2)
+ * reading the traces, quadratic in T over tokens of bounded length and cubic at worst; over the stopped graph it takes
+ * space O(T + S^2 + V^2 S) and expected time O(T + S^2 + V^2 S) with the tables or O(T + L (S^2 + V^2 S)) reading the
+ * traces.
  *
  * The two parts of a useful merge differ, so its pass joins every occurrence of them, and it moves the first byte from
  * which the encodings of x and of ax agree by at most the length of its right part: the radius is at most the total
@@ -186,7 +212,8 @@ enum class Overlap_graph : std::size_t
  *        graph asked for.
  *
  * The live graph is the one ripple_radius(merges) explores, and the stopped graph, every token beginning with the byte
- * read, gives the same decision to the byte in O(T + S^2 + V^2 S) expected time and space.
+ * read, gives the same decision to the byte in O(T + S^2 + V^2 S) expected time with the adjacency tables and O(T + L
+ * (S^2 + V^2 S)) reading the traces, and O(T + S^2 + V^2 S) space, L the longest canonical token's length.
  * @param merges The admissible merge table in rank order, each part a byte or the product of an earlier merge.
  * @param graph The part of the overlap graph explored.
  * @return As for ripple_radius(merges).
@@ -194,6 +221,25 @@ enum class Overlap_graph : std::size_t
  * @throws std::runtime_error As for ripple_radius(merges).
  */
 [[nodiscard]] Ripple_radius ripple_radius_with_graph(std::span<const Merge> merges, Overlap_graph graph);
+
+/**
+ * @brief Decides the origin radius of a byte-pair table as ripple_radius_with_graph(merges, graph) does, keeping the
+ *        adjacency tables up to a given number of bytes, the adjacency budget, in place of
+ *        ripple_radius_adjacency_budget.
+ *
+ * The decision is the same to the byte under every budget. The tables are kept when their bits come to at most the
+ * budget's bytes, ceil(V^2 / 4) for V canonical tokens, so a budget of zero reads every adjacency off the traces each
+ * time it is asked, and the time is that of ripple_radius_with_graph(merges, graph) with the tables or reading the
+ * traces.
+ * @param merges The admissible merge table in rank order, each part a byte or the product of an earlier merge.
+ * @param graph The part of the overlap graph explored.
+ * @param budget The most bytes the bits of the two adjacency tables come to.
+ * @return As for ripple_radius(merges).
+ * @throws std::invalid_argument As for ripple_radius(merges).
+ * @throws std::runtime_error As for ripple_radius(merges).
+ */
+[[nodiscard]] Ripple_radius ripple_radius_with_budget(
+        std::span<const Merge> merges, Overlap_graph graph, std::size_t budget);
 
 /**
  * @brief Decides the origin radius of a merge table over an alphabet of characters, reading each character as its
@@ -235,8 +281,9 @@ enum class Overlap_graph : std::size_t
  *        does, over the part of the overlap graph asked for.
  *
  * The live graph is the one ripple_radius(merges, alphabet) explores, and the stopped graph, every token beginning with
- * the byte read, gives the same decision to the byte in O(T + S^2 + V^2 S) expected time and space, T counting the
- * alphabet's bytes as well.
+ * the byte read, gives the same decision to the byte in O(T + S^2 + V^2 S) expected time with the adjacency tables and
+ * O(T + L (S^2 + V^2 S)) reading the traces, and O(T + S^2 + V^2 S) space, L the longest canonical token's length and T
+ * counting the alphabet's bytes as well.
  * @param merges The admissible merge table in rank order, each part a character or the product of an earlier merge.
  * @param alphabet The alphabet, UTF-8 text whose characters are the tokens before any merge, each once.
  * @param graph The part of the overlap graph explored.
@@ -246,6 +293,23 @@ enum class Overlap_graph : std::size_t
  */
 [[nodiscard]] Ripple_radius ripple_radius_with_graph(
         std::span<const Merge> merges, std::string_view alphabet, Overlap_graph graph);
+
+/**
+ * @brief Decides the origin radius of a merge table over an alphabet of characters as ripple_radius_with_graph(merges,
+ *        alphabet, graph) does, keeping the adjacency tables up to a given number of bytes, the adjacency budget, in
+ *        place of ripple_radius_adjacency_budget.
+ *
+ * The decision is the same to the byte under every budget, as for ripple_radius_with_budget(merges, graph, budget).
+ * @param merges The admissible merge table in rank order, each part a character or the product of an earlier merge.
+ * @param alphabet The alphabet, UTF-8 text whose characters are the tokens before any merge, each once.
+ * @param graph The part of the overlap graph explored.
+ * @param budget The most bytes the bits of the two adjacency tables come to.
+ * @return As for ripple_radius(merges, alphabet).
+ * @throws std::invalid_argument As for ripple_radius(merges, alphabet).
+ * @throws std::runtime_error As for ripple_radius(merges).
+ */
+[[nodiscard]] Ripple_radius ripple_radius_with_budget(
+        std::span<const Merge> merges, std::string_view alphabet, Overlap_graph graph, std::size_t budget);
 
 /**
  * @brief Returns the number of steps of the overlap graph that ripple_radius_with_graph(merges, graph) explores on a
@@ -261,8 +325,9 @@ enum class Overlap_graph : std::size_t
  * second, a step into a pair found before counted as well. Either graph gives the same decision to the byte, the live
  * graph in O(S^2) steps and the stopped graph in O(S^2 + V^2 S), the counts the bounds of ripple_radius(merges) are
  * stated in. With an effective self-pair the decision returns it before exploring any graph, and the number is zero. It
- * takes the decision's time and space, O(T + S^2) expected over the live graph and O(T + S^2 + V^2 S) over the stopped
- * graph.
+ * takes the decision's time and space, O(T + S^2) expected time with the adjacency tables, O(T + L S^2) reading the
+ * traces, and O(T + S^2) space over the live graph, and O(T + S^2 + V^2 S), O(T + L (S^2 + V^2 S)) and O(T + S^2 + V^2
+ * S) over the stopped graph, L the longest canonical token's length.
  * @param merges The admissible merge table in rank order, each part a byte or the product of an earlier merge.
  * @param graph The part of the overlap graph explored.
  * @return The number of steps.

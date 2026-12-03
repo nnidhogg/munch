@@ -113,6 +113,32 @@ struct Trace_place
 using Trace_t = std::vector<Trace_place>;
 
 /**
+ * @brief Where the next merge of the run on the spelling of two canonical tokens together lies.
+ */
+enum class Next_merge : std::size_t
+{
+    /**
+     * @brief Inside the left token, the next merge of its trace.
+     */
+    left,
+
+    /**
+     * @brief Across the join, the left token's last token merged with the right token's first.
+     */
+    across,
+
+    /**
+     * @brief Inside the right token, the next merge of its trace.
+     */
+    right,
+
+    /**
+     * @brief Nowhere: the run ends in the two tokens.
+     */
+    none
+};
+
+/**
  * @brief The merges taken in rank order: the useful ones before the first effective self-pair, the trace of every
  *        canonical token, and that self-pair's rank when there is one.
  */
@@ -314,6 +340,28 @@ struct Edges
      * @brief The node at the far end of each edge.
      */
     std::vector<Node_t> ends{};
+};
+
+/**
+ * @brief A node on the path of the depth-first exploration: the node, where its steps begin among the steps of the
+ *        nodes on the path, and how many of them the exploration has followed.
+ */
+struct Visit
+{
+    /**
+     * @brief The node.
+     */
+    Node_t node{};
+
+    /**
+     * @brief The index of the node's first step among the path's steps.
+     */
+    std::size_t first{};
+
+    /**
+     * @brief The number of the node's steps followed so far.
+     */
+    std::size_t followed{};
 };
 
 /**
@@ -600,8 +648,8 @@ struct Explored_radius
 }
 
 /**
- * @brief Follows the run on the spelling of two canonical tokens together by their traces, until a merge crosses the
- *        join of the two or the run ends.
+ * @brief Returns the next merge of the run on the spelling of two canonical tokens together, at a place in each token's
+ *        trace, no merge having crossed the join of the two.
  *
  * While no merge has crossed the join, the merges inside each token are, by the projection lemma of the report The Left
  * Ripple of Byte-Pair Encoding (arXiv:2611.13061v1, Lemma 8), the beginning of the run on that token alone, so the run
@@ -609,16 +657,14 @@ struct Explored_radius
  * the merge of the left token's last token with the right token's first, and the next merge of the right trace. A rank
  * names one merge, so equal ranks are one merge at two places, and the run takes the leftmost: the left trace before
  * the join and the join before the right trace. A merge across the join is never undone, so the run ends in the two
- * tokens exactly when both traces end with no merge joining them. Each step moves on in a trace or stops, at most
- * |u| + |v| - 1 steps for tokens u and v, each with one lookup of the merges' ranks, and nothing here assumes the
- * merges' order.
- * @param left The trace of the left token.
- * @param right The trace of the right token.
+ * tokens exactly when both traces end with no merge joining them. It takes one lookup of the merges' ranks, and nothing
+ * here assumes the merges' order.
+ * @param left The run's place in the trace of the left token.
+ * @param right The run's place in the trace of the right token.
  * @param ranks The rank of each merge to apply, by its two parts.
- * @return The places of the run on the two tokens' spelling, the last at the two tokens with no merge next, or
- *         std::nullopt when a merge crosses the join.
+ * @return Where the next merge lies, or that the run ends.
  */
-[[nodiscard]] std::optional<Trace_t> joined(const Trace_t& left, const Trace_t& right, const Ranks_t& ranks)
+[[nodiscard]] Next_merge next_merge(const Trace_place& left, const Trace_place& right, const Ranks_t& ranks)
 {
     const auto rank_of{[&ranks](const Token_t first, const Token_t second) {
         const auto found{ranks.find({first, second})};
@@ -633,6 +679,43 @@ struct Explored_radius
         return rank;
     }};
 
+    const auto& [left_first, left_last, left_next]{left};
+    const auto& [right_first, right_last, right_next]{right};
+
+    const auto across{rank_of(left_last, right_first)};
+
+    if (left_next != no_merge && left_next <= across && left_next <= right_next)
+    {
+        return Next_merge::left;
+    }
+
+    if (across != no_merge && across <= right_next)
+    {
+        return Next_merge::across;
+    }
+
+    if (right_next == no_merge)
+    {
+        return Next_merge::none;
+    }
+
+    return Next_merge::right;
+}
+
+/**
+ * @brief Follows the run on the spelling of two canonical tokens together by their traces, until a merge crosses the
+ *        join of the two or the run ends, recording its places.
+ *
+ * Each step moves on in a trace or stops, at most |u| + |v| - 1 steps for tokens u and v, each with one lookup of the
+ * merges' ranks.
+ * @param left The trace of the left token.
+ * @param right The trace of the right token.
+ * @param ranks The rank of each merge to apply, by its two parts.
+ * @return The places of the run on the two tokens' spelling, the last at the two tokens with no merge next, or
+ *         std::nullopt when a merge crosses the join.
+ */
+[[nodiscard]] std::optional<Trace_t> joined(const Trace_t& left, const Trace_t& right, const Ranks_t& ranks)
+{
     std::size_t in_left{0};
     std::size_t in_right{0};
 
@@ -640,24 +723,21 @@ struct Explored_radius
 
     for (;;)
     {
-        const auto& [left_first, left_last, left_next]{left[in_left]};
-        const auto& [right_first, right_last, right_next]{right[in_right]};
+        const auto next{next_merge(left[in_left], right[in_right], ranks)};
 
-        const auto across{rank_of(left_last, right_first)};
-
-        const auto takes_left{left_next != no_merge && left_next <= across && left_next <= right_next};
-
-        if (!takes_left && across != no_merge && across <= right_next)
+        if (next == Next_merge::across)
         {
             return std::nullopt;
         }
 
-        if (!takes_left && right_next == no_merge)
+        if (next == Next_merge::none)
         {
             return places;
         }
 
-        places.back().next = takes_left ? left_next : right_next;
+        const auto takes_left{next == Next_merge::left};
+
+        places.back().next = takes_left ? left[in_left].next : right[in_right].next;
 
         if (takes_left)
         {
@@ -957,6 +1037,45 @@ void list_prefixes(Trie_t& trie)
 }
 
 /**
+ * @brief Returns whether the run on the spelling of two canonical tokens together ends in the two tokens, no merge
+ *        crossing their join, following their traces as joined() does and recording no place, in at most
+ *        |u| + |v| - 1 steps for tokens u and v.
+ * @param left The trace of the left token.
+ * @param right The trace of the right token.
+ * @param ranks The rank of each merge to apply, by its two parts.
+ * @return True when the two tokens encode as themselves.
+ */
+[[nodiscard]] bool encode_as_themselves(const Trace_t& left, const Trace_t& right, const Ranks_t& ranks)
+{
+    std::size_t in_left{0};
+    std::size_t in_right{0};
+
+    for (;;)
+    {
+        const auto next{next_merge(left[in_left], right[in_right], ranks)};
+
+        if (next == Next_merge::across)
+        {
+            return false;
+        }
+
+        if (next == Next_merge::none)
+        {
+            return true;
+        }
+
+        if (next == Next_merge::left)
+        {
+            ++in_left;
+        }
+        else
+        {
+            ++in_right;
+        }
+    }
+}
+
+/**
  * @brief Returns the edges of a node, the nodes at their far ends in the order found.
  * @param edges The edges of the graph.
  * @param node The node.
@@ -1012,157 +1131,497 @@ void list_prefixes(Trie_t& trie)
 }
 
 /**
- * @brief The steps of the overlap graph, each node's together in the order found, held in blocks of one fixed number of
- *        places, a power of two above the most steps a node has, so that a node's steps lie in one block and no step
- *        moves as the steps grow: a step's place is its block's number times the block's places plus its index there.
+ * @brief The live part of an explored overlap graph, the nodes leading to a node ending both copies, numbered in the
+ *        order a breadth-first search from the sources finds them: the spelling of every token, the pair each node
+ *        reads as, the nodes ending both copies, and each node's steps to live nodes in the order found.
  */
-class Steps
+class Live_part
 {
 public:
     /**
-     * @brief Takes the most steps a node has, no step placed yet.
-     * @param most The most steps a node has.
+     * @brief Takes the live nodes of an explored graph with the steps between them.
+     * @param spellings The spelling of every token, by token.
+     * @param pairs The pair each node reads as, by node.
+     * @param accepting Whether each node ends both copies at a token end, by node.
+     * @param steps The steps, each node's to the nodes they reach in the order found.
      */
-    explicit Steps(std::size_t most);
+    Live_part(std::vector<std::string> spellings, std::vector<Pair> pairs, std::vector<bool> accepting, Edges steps);
 
     /**
-     * @brief Places the first step of the next node: in the last block when it keeps a free place after the node's
-     *        steps, otherwise at the start of a new block, so that every first step placed lies in a block. Placed once
-     *        more after the last node, with no steps, it ends the last node's steps.
-     * @param count The number of the node's steps, at most the most a node has.
+     * @brief Returns the radius and the mirrored constant read off the live part, each with a prepended input attaining
+     *        it.
+     * @return The finite ripple.
      */
-    void begin_node(std::size_t count);
-
-    /**
-     * @brief Adds a step of the node begun last.
-     * @param target The node the step reaches.
-     */
-    void push_back(Node_t target);
-
-    /**
-     * @brief Returns the number of steps.
-     * @return The number of steps.
-     */
-    [[nodiscard]] std::size_t size() const;
-
-    /**
-     * @brief Returns the steps of a node, the nodes they reach in the order found: from the place of its first step to
-     *        that of the next node's when it lies in the same block, and otherwise to the end of the block.
-     * @param node The node, followed by a node or the end.
-     * @return The nodes its steps reach.
-     */
-    [[nodiscard]] std::span<const Node_t> edges_of(std::size_t node) const;
+    [[nodiscard]] Finite_ripple ripple() const;
 
 private:
     /**
-     * @brief The base-two logarithm of the places of a block.
+     * @brief Returns every node's predecessors, the nodes with a step into it, as the edges of each node to them.
+     * @return The predecessors.
      */
-    std::size_t block_bits_{};
+    [[nodiscard]] Edges predecessors_of() const;
 
     /**
-     * @brief The place of each node's first step, by node, and the place ending the last node's steps last.
+     * @brief Returns the nodes with a marked step, every step of the live part reaching a live node.
+     * @return Whether each node has such a step, by node.
      */
-    std::vector<std::size_t> firsts_{};
+    [[nodiscard]] std::vector<bool> marking() const;
 
     /**
-     * @brief The blocks, each with room reserved for all its places, so that adding a step moves none.
+     * @brief Returns whether the step into a node is marked, the two copies' tokens covering the byte read differing in
+     *        offset or length, every step into a node reading the byte both copies have read last.
+     * @param node The node, not a source.
+     * @return True when the step is marked.
      */
-    std::vector<std::vector<Node_t>> blocks_{};
+    [[nodiscard]] bool is_marked(std::size_t node) const;
 
     /**
-     * @brief The number of steps.
+     * @brief Returns the longest paths from the sources inside the marked part, the nodes leading to a marked step,
+     *        which is acyclic without an effective self-pair, taken in topological order.
+     * @param marked_part Whether each node is in the marked part, by node.
+     * @return Each node's longest distance and the node before it on a path attaining it.
+     */
+    [[nodiscard]] Longest longest_paths(const std::vector<bool>& marked_part) const;
+
+    /**
+     * @brief Returns the marked steps from the marked part that attain the radius, one past the longest distance to the
+     *        step, and the mirrored constant, that less the step's offset in the base copy's token, each the first to
+     *        attain its value, the nodes taken in order and each node's steps in the order found.
+     * @param marked_part Whether each node is in the marked part, by node.
+     * @param longest The longest paths inside the marked part.
+     * @return The step attaining the radius and the one attaining the mirrored constant.
+     */
+    [[nodiscard]] std::pair<Best, Best> best_steps(const std::vector<bool>& marked_part, const Longest& longest) const;
+
+    /**
+     * @brief Returns the prepended input a marked step attains its value on: the prepended symbol of the source the
+     *        longest path to the step begins at, and the bytes of that path, the step and a shortest completion.
+     * @param longest The longest paths inside the marked part.
+     * @param best The step attaining the value.
+     * @return The prepended input, none when no step attains a value.
+     */
+    [[nodiscard]] std::optional<Prepended_input> witness(const Longest& longest, const Best& best) const;
+
+    /**
+     * @brief Returns the byte the step into a node reads, the last byte its base copy has read.
+     * @param node The node, not a source.
+     * @return The byte.
+     */
+    [[nodiscard]] unsigned char byte_into(std::size_t node) const;
+
+    /**
+     * @brief Returns the bytes of a shortest path from a node to a node ending both copies.
+     * @param from The node.
+     * @return The bytes read on the path.
+     */
+    [[nodiscard]] std::string completion(Node_t from) const;
+
+    /**
+     * @brief The spelling of every token, the symbols and every product, by token.
+     */
+    std::vector<std::string> spellings_{};
+
+    /**
+     * @brief The pair each node reads as, by node.
+     */
+    std::vector<Pair> pairs_{};
+
+    /**
+     * @brief Whether each node ends both copies at a token end, by node.
+     */
+    std::vector<bool> accepting_{};
+
+    /**
+     * @brief The steps, each node's to the live nodes they reach.
+     */
+    Edges steps_{};
+};
+
+Live_part::Live_part(
+        std::vector<std::string> spellings, std::vector<Pair> pairs, std::vector<bool> accepting, Edges steps)
+    : spellings_{std::move(spellings)}
+    , pairs_{std::move(pairs)}
+    , accepting_{std::move(accepting)}
+    , steps_{std::move(steps)}
+{}
+
+Finite_ripple Live_part::ripple() const
+{
+    const auto predecessors{predecessors_of()};
+
+    const auto marked{marking()};
+
+    const auto marked_part{leading_to(predecessors, marked)};
+
+    const auto longest{longest_paths(marked_part)};
+
+    const auto [radius, mirrored]{best_steps(marked_part, longest)};
+
+    auto radius_witness{witness(longest, radius)};
+
+    auto mirrored_witness{witness(longest, mirrored)};
+
+    return {.radius = radius.value,
+            .radius_witness = std::move(radius_witness),
+            .mirrored = mirrored.value,
+            .mirrored_witness = std::move(mirrored_witness)};
+}
+
+Edges Live_part::predecessors_of() const
+{
+    const auto node_count{pairs_.size()};
+
+    std::vector<std::size_t> firsts(node_count + 1, 0);
+
+    for (std::size_t node{0}; node < node_count; ++node)
+    {
+        for (const auto target : edges_of(steps_, node))
+        {
+            ++firsts[target + 1];
+        }
+    }
+
+    std::partial_sum(firsts.cbegin(), firsts.cend(), firsts.begin());
+
+    auto filled{firsts};
+
+    std::vector<Node_t> ends(steps_.ends.size());
+
+    for (Node_t node{0}; node < node_count; ++node)
+    {
+        for (const auto target : edges_of(steps_, node))
+        {
+            ends[filled[target]] = node;
+            ++filled[target];
+        }
+    }
+
+    return {.firsts = std::move(firsts), .ends = std::move(ends)};
+}
+
+std::vector<bool> Live_part::marking() const
+{
+    const auto node_count{pairs_.size()};
+
+    std::vector<bool> marks(node_count, false);
+
+    const auto marked{[this](const std::size_t target) { return is_marked(target); }};
+
+    for (std::size_t node{0}; node < node_count; ++node)
+    {
+        marks[node] = std::ranges::any_of(edges_of(steps_, node), marked);
+    }
+
+    return marks;
+}
+
+bool Live_part::is_marked(const std::size_t node) const
+{
+    const auto& [base, prepended]{pairs_[node]};
+
+    const auto base_length{spellings_[base.token].size()};
+    const auto prepended_length{spellings_[prepended.token].size()};
+
+    return base.read != prepended.read || base_length != prepended_length;
+}
+
+Longest Live_part::longest_paths(const std::vector<bool>& marked_part) const
+{
+    const auto node_count{pairs_.size()};
+
+    std::vector<std::size_t> incoming(node_count, 0);
+
+    for (std::size_t node{0}; node < node_count; ++node)
+    {
+        for (const auto target : edges_of(steps_, node))
+        {
+            if (!marked_part[node] || !marked_part[target])
+            {
+                continue;
+            }
+
+            ++incoming[target];
+        }
+    }
+
+    // The sources, the nodes whose base copy is at the start, have no step into them.
+    std::vector<Node_t> ready{};
+
+    for (Node_t node{0}; node < node_count; ++node)
+    {
+        if (marked_part[node] && pairs_[node].base.token == no_token)
+        {
+            ready.push_back(node);
+        }
+    }
+
+    Longest longest{
+            .depths = std::vector<std::size_t>(node_count, 0),
+            .arrivals = std::vector<std::optional<Node_t>>(node_count)};
+
+    for (std::size_t head{0}; head < ready.size(); ++head)
+    {
+        const auto node{ready[head]};
+
+        for (const auto target : edges_of(steps_, node))
+        {
+            if (!marked_part[target])
+            {
+                continue;
+            }
+
+            if (longest.depths[node] + 1 > longest.depths[target])
+            {
+                longest.depths[target] = longest.depths[node] + 1;
+                longest.arrivals[target] = node;
+            }
+
+            --incoming[target];
+
+            if (incoming[target] == 0)
+            {
+                ready.push_back(target);
+            }
+        }
+    }
+
+    return longest;
+}
+
+std::pair<Best, Best> Live_part::best_steps(const std::vector<bool>& marked_part, const Longest& longest) const
+{
+    Best radius{};
+    Best mirrored{};
+
+    for (Node_t node{0}; node < pairs_.size(); ++node)
+    {
+        if (!marked_part[node])
+        {
+            continue;
+        }
+
+        for (const auto target : edges_of(steps_, node))
+        {
+            if (!is_marked(target))
+            {
+                continue;
+            }
+
+            const auto reach{longest.depths[node] + 1};
+
+            // The byte's offset in the base copy's token, which the base copy has read up to it.
+            const auto offset{pairs_[target].base.read - 1};
+
+            if (reach > radius.value)
+            {
+                radius = {.value = reach, .step = Step{.source = node, .target = target}};
+            }
+
+            if (reach - offset > mirrored.value)
+            {
+                mirrored = {.value = reach - offset, .step = Step{.source = node, .target = target}};
+            }
+        }
+    }
+
+    return {radius, mirrored};
+}
+
+std::optional<Prepended_input> Live_part::witness(const Longest& longest, const Best& best) const
+{
+    if (!best.step)
+    {
+        return std::nullopt;
+    }
+
+    const auto [node, target]{*best.step};
+
+    std::string bytes{static_cast<char>(byte_into(target))};
+
+    auto source{node};
+
+    for (auto arrival{longest.arrivals[source]}; arrival; arrival = longest.arrivals[source])
+    {
+        bytes += static_cast<char>(byte_into(source));
+        source = *arrival;
+    }
+
+    std::ranges::reverse(bytes);
+
+    bytes += completion(target);
+
+    const auto& [base, prepended]{pairs_[source]};
+
+    const auto& first_token{spellings_[prepended.token]};
+
+    auto symbol{first_token.substr(0, prepended.read)};
+
+    return Prepended_input{.symbol = std::move(symbol), .input = std::move(bytes)};
+}
+
+unsigned char Live_part::byte_into(const std::size_t node) const
+{
+    const auto& [token, read]{pairs_[node].base};
+
+    const auto& spelling{spellings_[token]};
+
+    return static_cast<unsigned char>(spelling[read - 1]);
+}
+
+std::string Live_part::completion(const Node_t from) const
+{
+    std::vector<std::optional<Node_t>> arrivals(pairs_.size());
+    std::vector<bool> seen(pairs_.size(), false);
+    std::vector<Node_t> frontier{from};
+
+    seen[from] = true;
+
+    auto end{from};
+
+    for (std::size_t head{0}; !accepting_[end]; ++head)
+    {
+        const auto node{frontier[head]};
+
+        for (const auto target : edges_of(steps_, node))
+        {
+            if (accepting_[end])
+            {
+                break;
+            }
+
+            if (seen[target])
+            {
+                continue;
+            }
+
+            seen[target] = true;
+            arrivals[target] = node;
+            frontier.push_back(target);
+            end = target;
+        }
+    }
+
+    std::string bytes{};
+
+    for (auto node{end}; node != from; node = *arrivals[node])
+    {
+        bytes += static_cast<char>(byte_into(node));
+    }
+
+    std::ranges::reverse(bytes);
+
+    return bytes;
+}
+
+/**
+ * @brief The pairs the nodes of the overlap graph read as, by node, held in blocks of one fixed number of pairs, a
+ *        power of two, so that growing them copies the pairs of the last block at most: a node's pair lies in the block
+ *        of its number over the block's pairs, at the remainder.
+ */
+class Pairs
+{
+public:
+    /**
+     * @brief Returns the pair a node reads as.
+     * @param node The node.
+     * @return Its pair.
+     */
+    [[nodiscard]] const Pair& operator[](std::size_t node) const;
+
+    /**
+     * @brief Adds the pair of the next node, in a new block when the last holds all its pairs.
+     * @param pair The pair.
+     */
+    void push_back(const Pair& pair);
+
+    /**
+     * @brief Returns the number of pairs.
+     * @return The number of pairs.
+     */
+    [[nodiscard]] std::size_t size() const;
+
+private:
+    /**
+     * @brief The base-two logarithm of the pairs of a block.
+     */
+    static constexpr std::size_t block_bits{16};
+
+    /**
+     * @brief The blocks, every one but the last holding all its pairs.
+     */
+    std::vector<std::vector<Pair>> blocks_{};
+
+    /**
+     * @brief The number of pairs.
      */
     std::size_t size_{};
 };
 
-Steps::Steps(const std::size_t most) : block_bits_{static_cast<std::size_t>(std::bit_width(most))}
-{}
-
-void Steps::begin_node(const std::size_t count)
+const Pair& Pairs::operator[](const std::size_t node) const
 {
-    const auto places{std::size_t{1} << block_bits_};
+    constexpr auto mask{(std::size_t{1} << block_bits) - 1};
 
-    const auto fits{!blocks_.empty() && blocks_.back().size() + count < places};
-
-    if (!fits)
-    {
-        blocks_.emplace_back();
-        blocks_.back().reserve(places);
-    }
-
-    const auto block{blocks_.size() - 1};
-
-    const auto place{(block << block_bits_) + blocks_.back().size()};
-
-    firsts_.push_back(place);
+    return blocks_[node >> block_bits][node & mask];
 }
 
-void Steps::push_back(const Node_t target)
+void Pairs::push_back(const Pair& pair)
 {
-    blocks_.back().push_back(target);
+    constexpr auto block_pairs{std::size_t{1} << block_bits};
+
+    const auto full{blocks_.empty() || blocks_.back().size() == block_pairs};
+
+    if (full)
+    {
+        blocks_.emplace_back();
+    }
+
+    blocks_.back().push_back(pair);
     ++size_;
 }
 
-std::size_t Steps::size() const
+std::size_t Pairs::size() const
 {
     return size_;
 }
 
-std::span<const Node_t> Steps::edges_of(const std::size_t node) const
-{
-    const auto mask{(std::size_t{1} << block_bits_) - 1};
-
-    const auto first{firsts_[node]};
-    const auto next{firsts_[node + 1]};
-
-    const auto block{first >> block_bits_};
-
-    const std::span steps{blocks_[block]};
-
-    const auto same_block{(next >> block_bits_) == block};
-
-    const auto last{same_block ? next & mask : steps.size()};
-
-    const auto offset{first & mask};
-
-    return steps.subspan(offset, last - offset);
-}
-
 /**
- * @brief The overlap graph under exploration, up to the token boundaries the two copies share: the vocabulary of the
- *        merge table, the part of the graph explored, the pair each node reads as, the interned pairs with their nodes,
- *        the steps, the nodes ending both copies, and the adjacencies and the comparable tokens decided so far.
+ * @brief The overlap graph under exploration, depth-first, up to the token boundaries the two copies share: the
+ *        vocabulary of the merge table, the part of the graph explored, the pair each node reads as, the interned pairs
+ *        with their nodes, the nodes ending both copies, entered and found live, the live nodes with their steps to
+ *        live nodes, the number of steps, and the adjacencies and the comparable tokens decided so far.
  */
 class Exploration
 {
 public:
     /**
-     * @brief Takes the vocabulary of a merge table and the part of the graph to explore, nothing explored yet.
+     * @brief Takes the vocabulary of a merge table and the part of the graph to explore, nothing explored yet, with the
+     *        two adjacency tables when their bits come to at most the budget's bytes and none otherwise.
      * @param vocabulary The canonical tokens of the table, which has no effective self-pair.
      * @param graph The part of the overlap graph to explore.
+     * @param budget The most bytes the bits of the two adjacency tables come to.
      */
-    Exploration(Vocabulary vocabulary, Overlap_graph graph);
+    Exploration(Vocabulary vocabulary, Overlap_graph graph, std::size_t budget);
 
     /**
-     * @brief Explores the overlap graph from every node pairing the start with a canonical token, a node ending both
-     *        copies a leaf.
+     * @brief Explores the overlap graph depth-first from every node pairing the start with a canonical token, a node
+     *        ending both copies a leaf, keeping every node found live with its steps to live nodes.
      */
     void explore();
-
-    /**
-     * @brief Returns the radius and the mirrored constant read off the explored graph, each with a prepended input
-     *        attaining it, first dropping what only the exploration reads, the table of interned pairs, the adjacencies
-     *        and the comparable tokens, and the predecessors once the live nodes and the marked part are found, while
-     *        the pair each node reads as stays for the witnesses.
-     * @return The finite ripple.
-     */
-    [[nodiscard]] Finite_ripple run() &&;
 
     /**
      * @brief Returns the number of steps of the explored graph, out of every node it expands.
      * @return The number of steps.
      */
     [[nodiscard]] std::size_t steps() const;
+
+    /**
+     * @brief Returns the live part of the explored graph, its nodes numbered in the order a breadth-first search from
+     *        the sources finds them, the sources in the order found and each node's steps in the order found, first
+     *        dropping what only the exploration reads, the table of interned pairs, the adjacencies and the comparable
+     *        tokens, while the pair each node reads as stays for the live part.
+     * @return The live part.
+     */
+    [[nodiscard]] Live_part live_part() &&;
 
 private:
     /**
@@ -1196,12 +1655,20 @@ private:
     [[nodiscard]] bool is_at_end(const Position& position) const;
 
     /**
+     * @brief Explores depth-first every node a source leads to that no earlier source led to: enters a node the first
+     *        time a step reaches it, holding its steps until the last of them is followed, and then leaves it.
+     * @param source The source, not entered.
+     */
+    void descend(Node_t source);
+
+    /**
      * @brief Reads the one byte a node can read, the next byte of a copy inside its token, both copies reading it,
      *        interning the pairs reached and adding a step to each; the node is not one ending both copies, so one copy
      *        is inside its token.
      * @param node The node read from, one copy inside its token.
+     * @param steps The steps of the nodes on the path, the node's added last, the nodes they reach in the order found.
      */
-    void expand(std::size_t node);
+    void expand(std::size_t node, std::vector<Node_t>& steps);
 
     /**
      * @brief Returns the tokens a copy at a token end may begin beside a copy inside its token, before adjacency:
@@ -1226,7 +1693,7 @@ private:
 
     /**
      * @brief Returns whether the encoding of two canonical tokens' spellings together is the two tokens, read off their
-     *        traces once per pair.
+     *        traces once per pair and kept in the adjacency tables when there are tables, and each time otherwise.
      * @param first The first token.
      * @param second The second token.
      * @return True when the second token may follow the first in an encoding.
@@ -1234,67 +1701,19 @@ private:
     [[nodiscard]] bool is_adjacent(Token_t first, Token_t second);
 
     /**
-     * @brief Returns every node's predecessors, the nodes with a step into it, as the edges of each node to them.
-     * @return The predecessors.
+     * @brief Leaves a node whose last step is followed, finding it live when it ends both copies or a step of it
+     *        reaches a live node, and keeping a live node with its steps to live nodes.
+     *
+     * Every node the node's steps reach has been left, and so decided, except a node still on the path, and a step to
+     * such a node closes a cycle. No node of a cycle is live. Every step of a cycle is marked, since a step that is not
+     * leaves the two copies at one offset in tokens of one length, from where they read on together until both tokens
+     * end, at a leaf, or one cannot read. A live node of a cycle would therefore put the whole cycle in the marked
+     * part, which is acyclic without an effective self-pair. So a step to a node on the path reaches no live node, and
+     * a node none of whose steps reaches a node found live is not live.
+     * @param node The node left.
+     * @param steps The node's steps, the nodes they reach in the order found.
      */
-    [[nodiscard]] Edges predecessors_of() const;
-
-    /**
-     * @brief Returns the nodes with a marked step into a live node.
-     * @param live Whether each node leads to a node ending both copies, by node.
-     * @return Whether each node has such a step, by node.
-     */
-    [[nodiscard]] std::vector<bool> marking(const std::vector<bool>& live) const;
-
-    /**
-     * @brief Returns whether the step into a node is marked, the two copies' tokens covering the byte read differing in
-     *        offset or length, every step into a node reading the byte both copies have read last.
-     * @param node The node, not a source.
-     * @return True when the step is marked.
-     */
-    [[nodiscard]] bool is_marked(std::size_t node) const;
-
-    /**
-     * @brief Returns the longest paths from the sources inside the marked part, the nodes leading to a marked step into
-     *        a live node, which is acyclic without an effective self-pair, taken in topological order.
-     * @param marked_part Whether each node is in the marked part, by node.
-     * @return Each node's longest distance and the node before it on a path attaining it.
-     */
-    [[nodiscard]] Longest longest_paths(const std::vector<bool>& marked_part) const;
-
-    /**
-     * @brief Returns the marked steps into live nodes from the marked part that attain the radius, one past the longest
-     *        distance to the step, and the mirrored constant, that less the step's offset in the base copy's token.
-     * @param live Whether each node leads to a node ending both copies, by node.
-     * @param marked_part Whether each node is in the marked part, by node.
-     * @param longest The longest paths inside the marked part.
-     * @return The step attaining the radius and the one attaining the mirrored constant.
-     */
-    [[nodiscard]] std::pair<Best, Best> best_steps(
-            const std::vector<bool>& live, const std::vector<bool>& marked_part, const Longest& longest) const;
-
-    /**
-     * @brief Returns the prepended input a marked step attains its value on: the prepended symbol of the source the
-     *        longest path to the step begins at, and the bytes of that path, the step and a shortest completion.
-     * @param longest The longest paths inside the marked part.
-     * @param best The step attaining the value.
-     * @return The prepended input, none when no step attains a value.
-     */
-    [[nodiscard]] std::optional<Prepended_input> witness(const Longest& longest, const Best& best) const;
-
-    /**
-     * @brief Returns the byte the step into a node reads, the last byte its base copy has read.
-     * @param node The node, not a source.
-     * @return The byte.
-     */
-    [[nodiscard]] unsigned char byte_into(std::size_t node) const;
-
-    /**
-     * @brief Returns the bytes of a shortest path from a node to a node ending both copies.
-     * @param from The node, live.
-     * @return The bytes read on the path.
-     */
-    [[nodiscard]] std::string completion(Node_t from) const;
+    void leave(Node_t node, std::span<const Node_t> steps);
 
     /**
      * @brief The canonical tokens of the table.
@@ -1307,14 +1726,24 @@ private:
     Overlap_graph graph_{};
 
     /**
-     * @brief The pair each node reads as, by node.
+     * @brief The pair each node reads as, by node, in blocks.
      */
-    std::vector<Pair> pairs_{};
+    Pairs pairs_{};
 
     /**
      * @brief Whether each node ends both copies at a token end, by node.
      */
     std::vector<bool> accepting_{};
+
+    /**
+     * @brief Whether the exploration has entered each node, by node.
+     */
+    std::vector<bool> entered_{};
+
+    /**
+     * @brief Whether each node left so far leads to a node ending both copies, by node.
+     */
+    std::vector<bool> live_{};
 
     /**
      * @brief The interned pairs, a table of node numbers placed by the hash of each node's pair: a power of two of
@@ -1324,14 +1753,24 @@ private:
     std::vector<Node_t> interned_{};
 
     /**
-     * @brief The steps found so far, each node's to the nodes they reach, in blocks of more places than a node has
-     *        steps.
+     * @brief The number of steps found so far, out of every node expanded.
      */
-    Steps steps_;
+    std::size_t step_count_{};
+
+    /**
+     * @brief The live nodes, in the order left.
+     */
+    std::vector<Node_t> live_nodes_{};
+
+    /**
+     * @brief The steps of each live node to live nodes, by the node's place among the live nodes.
+     */
+    Edges live_steps_{};
 
     /**
      * @brief Whether the encoding of each pair of canonical tokens has been read off their traces, by the first token's
-     *        place times the number of canonical tokens plus the second's.
+     *        place times the number of canonical tokens plus the second's, empty when the bits of the two tables would
+     *        come to more than the budget.
      */
     std::vector<bool> asked_{};
 
@@ -1346,13 +1785,22 @@ private:
     std::unordered_map<Position, std::vector<Token_t>, Position_hash> comparable_{};
 };
 
-Exploration::Exploration(Vocabulary vocabulary, const Overlap_graph graph)
-    : vocabulary_{std::move(vocabulary)}
-    , graph_{graph}
-    , steps_{vocabulary_.count}
-    , asked_(vocabulary_.count * vocabulary_.count, false)
-    , adjacent_(vocabulary_.count * vocabulary_.count, false)
-{}
+Exploration::Exploration(Vocabulary vocabulary, const Overlap_graph graph, const std::size_t budget)
+    : vocabulary_{std::move(vocabulary)}, graph_{graph}
+{
+    const auto pair_count{vocabulary_.count * vocabulary_.count};
+
+    // Two tables of a bit for every pair of canonical tokens, a quarter of a byte a pair.
+    const auto table_bytes{(pair_count + 3) / 4};
+
+    if (table_bytes > budget)
+    {
+        return;
+    }
+
+    asked_.assign(pair_count, false);
+    adjacent_.assign(pair_count, false);
+}
 
 void Exploration::explore()
 {
@@ -1368,20 +1816,15 @@ void Exploration::explore()
         }
     }
 
-    for (std::size_t node{0}; node < pairs_.size(); ++node)
+    // No step reaches a source, whose base copy is at the start, so each is entered here.
+    const auto source_count{static_cast<Node_t>(pairs_.size())};
+
+    for (Node_t source{0}; source < source_count; ++source)
     {
-        // A node ending both copies is a common token boundary, past which the two encodings agree, so it is a leaf.
-        if (accepting_[node])
-        {
-            steps_.begin_node(0);
-
-            continue;
-        }
-
-        expand(node);
+        descend(source);
     }
 
-    steps_.begin_node(0);
+    live_steps_.firsts.push_back(live_steps_.ends.size());
 }
 
 Node_t Exploration::intern(const Pair& pair)
@@ -1412,6 +1855,8 @@ Node_t Exploration::intern(const Pair& pair)
     interned_[slot] = node;
     pairs_.push_back(pair);
     accepting_.push_back(accepting);
+    entered_.push_back(false);
+    live_.push_back(false);
 
     return node;
 }
@@ -1451,7 +1896,53 @@ bool Exploration::is_at_end(const Position& position) const
     return position.token == no_token || position.read == vocabulary_.spellings[position.token].size();
 }
 
-void Exploration::expand(const std::size_t node)
+void Exploration::descend(const Node_t source)
+{
+    std::vector<Visit> path{};
+    std::vector<Node_t> steps{};
+
+    const auto enter{[this, &path, &steps](const Node_t node) {
+        entered_[node] = true;
+        path.push_back({.node = node, .first = steps.size(), .followed = 0});
+
+        // A node ending both copies is a common token boundary, past which the two encodings agree, so it is a leaf.
+        if (!accepting_[node])
+        {
+            expand(node, steps);
+        }
+    }};
+
+    enter(source);
+
+    while (!path.empty())
+    {
+        auto& [node, first, followed]{path.back()};
+
+        const auto next{first + followed};
+
+        if (next == steps.size())
+        {
+            const std::span held{steps};
+
+            leave(node, held.subspan(first));
+            steps.resize(first);
+            path.pop_back();
+
+            continue;
+        }
+
+        const auto target{steps[next]};
+
+        ++followed;
+
+        if (!entered_[target])
+        {
+            enter(target);
+        }
+    }
+}
+
+void Exploration::expand(const std::size_t node, std::vector<Node_t>& steps)
 {
     // The node's pair, read from a copy while interning grows the pairs.
     const auto [base, prepended]{pairs_[node]};
@@ -1468,9 +1959,7 @@ void Exploration::expand(const std::size_t node)
     const auto base_readings{readings(base, byte, choices_beside)};
     const auto prepended_readings{readings(prepended, byte, choices_beside)};
 
-    const auto count{base_readings.size() * prepended_readings.size()};
-
-    steps_.begin_node(count);
+    step_count_ += base_readings.size() * prepended_readings.size();
 
     for (const auto& base_next : base_readings)
     {
@@ -1478,7 +1967,7 @@ void Exploration::expand(const std::size_t node)
         {
             const auto target{intern({.base = base_next, .prepended = prepended_next})};
 
-            steps_.push_back(target);
+            steps.push_back(target);
         }
     }
 }
@@ -1542,6 +2031,13 @@ std::vector<Position> Exploration::readings(
 
 bool Exploration::is_adjacent(const Token_t first, const Token_t second)
 {
+    const auto& traces{vocabulary_.traces};
+
+    if (asked_.empty())
+    {
+        return encode_as_themselves(traces[first], traces[second], vocabulary_.ranks);
+    }
+
     const auto& places{vocabulary_.places};
 
     const auto place{places[first] * vocabulary_.count + places[second]};
@@ -1551,11 +2047,7 @@ bool Exploration::is_adjacent(const Token_t first, const Token_t second)
         return adjacent_[place];
     }
 
-    const auto& traces{vocabulary_.traces};
-
-    const auto joined_places{joined(traces[first], traces[second], vocabulary_.ranks)};
-
-    const auto adjacent{joined_places.has_value()};
+    const auto adjacent{encode_as_themselves(traces[first], traces[second], vocabulary_.ranks)};
 
     asked_[place] = true;
     adjacent_[place] = adjacent;
@@ -1563,290 +2055,98 @@ bool Exploration::is_adjacent(const Token_t first, const Token_t second)
     return adjacent;
 }
 
-Finite_ripple Exploration::run() &&
+void Exploration::leave(const Node_t node, const std::span<const Node_t> steps)
+{
+    const auto is_live{[this](const Node_t target) -> bool { return live_[target]; }};
+
+    const auto live{accepting_[node] || std::ranges::any_of(steps, is_live)};
+
+    if (!live)
+    {
+        return;
+    }
+
+    live_[node] = true;
+    live_nodes_.push_back(node);
+    live_steps_.firsts.push_back(live_steps_.ends.size());
+    std::ranges::copy_if(steps, std::back_inserter(live_steps_.ends), is_live);
+}
+
+std::size_t Exploration::steps() const
+{
+    return step_count_;
+}
+
+Live_part Exploration::live_part() &&
 {
     interned_ = decltype(interned_){};
     asked_ = decltype(asked_){};
     adjacent_ = decltype(adjacent_){};
     comparable_ = decltype(comparable_){};
 
-    // The predecessors, read only to find the live nodes and the marked part, are freed before the longest paths.
-    const auto [live, marked_part]{[this] {
-        const auto predecessors{predecessors_of()};
+    const auto live_count{live_nodes_.size()};
 
-        auto live_nodes{leading_to(predecessors, accepting_)};
+    // The place of each live node among the live nodes.
+    std::vector places(pairs_.size(), no_node);
 
-        const auto marked{marking(live_nodes)};
-
-        auto marked_nodes{leading_to(predecessors, marked)};
-
-        return std::pair{std::move(live_nodes), std::move(marked_nodes)};
-    }()};
-
-    const auto longest{longest_paths(marked_part)};
-
-    const auto [radius, mirrored]{best_steps(live, marked_part, longest)};
-
-    auto radius_witness{witness(longest, radius)};
-
-    auto mirrored_witness{witness(longest, mirrored)};
-
-    return {.radius = radius.value,
-            .radius_witness = std::move(radius_witness),
-            .mirrored = mirrored.value,
-            .mirrored_witness = std::move(mirrored_witness)};
-}
-
-Edges Exploration::predecessors_of() const
-{
-    const auto node_count{pairs_.size()};
-
-    std::vector<std::size_t> firsts(node_count + 1, 0);
-
-    for (std::size_t node{0}; node < node_count; ++node)
+    for (Node_t place{0}; place < live_count; ++place)
     {
-        for (const auto target : steps_.edges_of(node))
+        places[live_nodes_[place]] = place;
+    }
+
+    // The live nodes in the order the search finds them, by place, and each one's number in that order, by place.
+    std::vector<Node_t> order{};
+    std::vector numbers(live_count, no_node);
+
+    const auto number_of{[&order, &numbers](const Node_t place) {
+        if (numbers[place] == no_node)
         {
-            ++firsts[target + 1];
+            numbers[place] = static_cast<Node_t>(order.size());
+            order.push_back(place);
+        }
+
+        return numbers[place];
+    }};
+
+    // The sources, the nodes whose base copy is at the start, begin the search.
+    for (std::size_t node{0}; node < pairs_.size(); ++node)
+    {
+        if (live_[node] && pairs_[node].base.token == no_token)
+        {
+            std::ignore = number_of(places[node]);
         }
     }
 
-    std::partial_sum(firsts.cbegin(), firsts.cend(), firsts.begin());
+    std::vector<Pair> pairs{};
+    std::vector<bool> accepting{};
+    Edges steps{};
 
-    auto filled{firsts};
+    pairs.reserve(live_count);
+    accepting.reserve(live_count);
+    steps.firsts.reserve(live_count + 1);
+    steps.ends.reserve(live_steps_.ends.size());
 
-    std::vector<Node_t> ends(steps_.size());
-
-    for (Node_t node{0}; node < node_count; ++node)
+    for (std::size_t head{0}; head < order.size(); ++head)
     {
-        for (const auto target : steps_.edges_of(node))
+        const auto place{order[head]};
+
+        const auto node{live_nodes_[place]};
+
+        pairs.push_back(pairs_[node]);
+        accepting.push_back(accepting_[node]);
+        steps.firsts.push_back(steps.ends.size());
+
+        for (const auto target : edges_of(live_steps_, place))
         {
-            ends[filled[target]] = node;
-            ++filled[target];
+            const auto number{number_of(places[target])};
+
+            steps.ends.push_back(number);
         }
     }
 
-    return {.firsts = std::move(firsts), .ends = std::move(ends)};
-}
+    steps.firsts.push_back(steps.ends.size());
 
-std::vector<bool> Exploration::marking(const std::vector<bool>& live) const
-{
-    const auto node_count{pairs_.size()};
-
-    std::vector<bool> marks(node_count, false);
-
-    const auto into_live{[this, &live](const std::size_t target) { return is_marked(target) && live[target]; }};
-
-    for (std::size_t node{0}; node < node_count; ++node)
-    {
-        marks[node] = std::ranges::any_of(steps_.edges_of(node), into_live);
-    }
-
-    return marks;
-}
-
-bool Exploration::is_marked(const std::size_t node) const
-{
-    const auto& [base, prepended]{pairs_[node]};
-
-    const auto base_length{vocabulary_.spellings[base.token].size()};
-    const auto prepended_length{vocabulary_.spellings[prepended.token].size()};
-
-    return base.read != prepended.read || base_length != prepended_length;
-}
-
-Longest Exploration::longest_paths(const std::vector<bool>& marked_part) const
-{
-    const auto node_count{pairs_.size()};
-
-    std::vector<std::size_t> incoming(node_count, 0);
-
-    for (std::size_t node{0}; node < node_count; ++node)
-    {
-        for (const auto target : steps_.edges_of(node))
-        {
-            if (!marked_part[node] || !marked_part[target])
-            {
-                continue;
-            }
-
-            ++incoming[target];
-        }
-    }
-
-    // The sources, the nodes whose base copy is at the start, have no step into them.
-    std::vector<Node_t> ready{};
-
-    for (Node_t node{0}; node < node_count; ++node)
-    {
-        if (marked_part[node] && pairs_[node].base.token == no_token)
-        {
-            ready.push_back(node);
-        }
-    }
-
-    Longest longest{
-            .depths = std::vector<std::size_t>(node_count, 0),
-            .arrivals = std::vector<std::optional<Node_t>>(node_count)};
-
-    for (std::size_t head{0}; head < ready.size(); ++head)
-    {
-        const auto node{ready[head]};
-
-        for (const auto target : steps_.edges_of(node))
-        {
-            if (!marked_part[target])
-            {
-                continue;
-            }
-
-            if (longest.depths[node] + 1 > longest.depths[target])
-            {
-                longest.depths[target] = longest.depths[node] + 1;
-                longest.arrivals[target] = node;
-            }
-
-            --incoming[target];
-
-            if (incoming[target] == 0)
-            {
-                ready.push_back(target);
-            }
-        }
-    }
-
-    return longest;
-}
-
-std::pair<Best, Best> Exploration::best_steps(
-        const std::vector<bool>& live, const std::vector<bool>& marked_part, const Longest& longest) const
-{
-    Best radius{};
-    Best mirrored{};
-
-    for (Node_t node{0}; node < pairs_.size(); ++node)
-    {
-        if (!marked_part[node])
-        {
-            continue;
-        }
-
-        for (const auto target : steps_.edges_of(node))
-        {
-            if (!is_marked(target) || !live[target])
-            {
-                continue;
-            }
-
-            const auto reach{longest.depths[node] + 1};
-
-            // The byte's offset in the base copy's token, which the base copy has read up to it.
-            const auto offset{pairs_[target].base.read - 1};
-
-            if (reach > radius.value)
-            {
-                radius = {.value = reach, .step = Step{.source = node, .target = target}};
-            }
-
-            if (reach - offset > mirrored.value)
-            {
-                mirrored = {.value = reach - offset, .step = Step{.source = node, .target = target}};
-            }
-        }
-    }
-
-    return {radius, mirrored};
-}
-
-std::optional<Prepended_input> Exploration::witness(const Longest& longest, const Best& best) const
-{
-    if (!best.step)
-    {
-        return std::nullopt;
-    }
-
-    const auto [node, target]{*best.step};
-
-    std::string bytes{static_cast<char>(byte_into(target))};
-
-    auto source{node};
-
-    for (auto arrival{longest.arrivals[source]}; arrival; arrival = longest.arrivals[source])
-    {
-        bytes += static_cast<char>(byte_into(source));
-        source = *arrival;
-    }
-
-    std::ranges::reverse(bytes);
-
-    bytes += completion(target);
-
-    const auto& [base, prepended]{pairs_[source]};
-
-    const auto& first_token{vocabulary_.spellings[prepended.token]};
-
-    auto symbol{first_token.substr(0, prepended.read)};
-
-    return Prepended_input{.symbol = std::move(symbol), .input = std::move(bytes)};
-}
-
-unsigned char Exploration::byte_into(const std::size_t node) const
-{
-    const auto& [token, read]{pairs_[node].base};
-
-    const auto& spelling{vocabulary_.spellings[token]};
-
-    return static_cast<unsigned char>(spelling[read - 1]);
-}
-
-std::string Exploration::completion(const Node_t from) const
-{
-    std::vector<std::optional<Node_t>> arrivals(pairs_.size());
-    std::vector<bool> seen(pairs_.size(), false);
-    std::vector<Node_t> frontier{from};
-
-    seen[from] = true;
-
-    auto end{from};
-
-    for (std::size_t head{0}; !accepting_[end]; ++head)
-    {
-        const auto node{frontier[head]};
-
-        for (const auto target : steps_.edges_of(node))
-        {
-            if (accepting_[end])
-            {
-                break;
-            }
-
-            if (seen[target])
-            {
-                continue;
-            }
-
-            seen[target] = true;
-            arrivals[target] = node;
-            frontier.push_back(target);
-            end = target;
-        }
-    }
-
-    std::string bytes{};
-
-    for (auto node{end}; node != from; node = *arrivals[node])
-    {
-        bytes += static_cast<char>(byte_into(node));
-    }
-
-    std::ranges::reverse(bytes);
-
-    return bytes;
-}
-
-std::size_t Exploration::steps() const
-{
-    return steps_.size();
+    return {std::move(vocabulary_.spellings), std::move(pairs), std::move(accepting), std::move(steps)};
 }
 
 /**
@@ -1856,12 +2156,14 @@ std::size_t Exploration::steps() const
  * @param merges The merge table in rank order.
  * @param symbols The alphabet's symbols, each spelled by its bytes, numbered in order.
  * @param graph The part of the overlap graph explored.
+ * @param budget The most bytes the bits of the two adjacency tables come to.
  * @return The radius with the mirrored constant when finite, otherwise the first effective self-pair, and the steps.
  * @throws std::invalid_argument If the alphabet holds a symbol twice, or a merge names a part the vocabulary so far
  *         does not carry, or a product it already carries.
  */
 [[nodiscard]] Explored_radius radius_over(
-        const std::span<const Merge> merges, const std::span<const std::string> symbols, const Overlap_graph graph)
+        const std::span<const Merge> merges, const std::span<const std::string> symbols, const Overlap_graph graph,
+        const std::size_t budget)
 {
     const auto table{table_of(merges, symbols)};
 
@@ -1876,13 +2178,15 @@ std::size_t Exploration::steps() const
 
     auto vocabulary{vocabulary_of(table, merges, std::move(spellings), useful, std::move(ranks), std::move(traces))};
 
-    Exploration exploration{std::move(vocabulary), graph};
+    Exploration exploration{std::move(vocabulary), graph, budget};
 
     exploration.explore();
 
     const auto steps{exploration.steps()};
 
-    auto ripple{std::move(exploration).run()};
+    const auto live_part{std::move(exploration).live_part()};
+
+    auto ripple{live_part.ripple()};
 
     return {.radius = std::move(ripple), .steps = steps};
 }
@@ -1896,9 +2200,15 @@ Ripple_radius ripple_radius(const std::span<const Merge> merges)
 
 Ripple_radius ripple_radius_with_graph(const std::span<const Merge> merges, const Overlap_graph graph)
 {
+    return ripple_radius_with_budget(merges, graph, ripple_radius_adjacency_budget);
+}
+
+Ripple_radius ripple_radius_with_budget(
+        const std::span<const Merge> merges, const Overlap_graph graph, const std::size_t budget)
+{
     const auto symbols{byte_alphabet()};
 
-    return radius_over(merges, symbols, graph).radius;
+    return radius_over(merges, symbols, graph, budget).radius;
 }
 
 Ripple_radius ripple_radius(const std::span<const Merge> merges, const std::string_view alphabet)
@@ -1909,16 +2219,23 @@ Ripple_radius ripple_radius(const std::span<const Merge> merges, const std::stri
 Ripple_radius ripple_radius_with_graph(
         const std::span<const Merge> merges, const std::string_view alphabet, const Overlap_graph graph)
 {
+    return ripple_radius_with_budget(merges, alphabet, graph, ripple_radius_adjacency_budget);
+}
+
+Ripple_radius ripple_radius_with_budget(
+        const std::span<const Merge> merges, const std::string_view alphabet, const Overlap_graph graph,
+        const std::size_t budget)
+{
     const auto symbols{characters_of(alphabet)};
 
-    return radius_over(merges, symbols, graph).radius;
+    return radius_over(merges, symbols, graph, budget).radius;
 }
 
 std::size_t overlap_graph_steps(const std::span<const Merge> merges, const Overlap_graph graph)
 {
     const auto symbols{byte_alphabet()};
 
-    return radius_over(merges, symbols, graph).steps;
+    return radius_over(merges, symbols, graph, ripple_radius_adjacency_budget).steps;
 }
 
 } // namespace munch::verifier

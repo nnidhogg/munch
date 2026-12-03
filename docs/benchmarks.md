@@ -215,9 +215,13 @@ share, in O(T + (S^2 + V^2 S) log(S + 2)) expected time as `0239f914` explores i
 on average, its pairs interned in an ordered map and each pair of tokens encoded from a heap, and O(T + S^2 + V^2 S)
 space in the total length S and the number V of the canonical tokens and the table's size T, and from 769 to 3,058
 merges the time grows about fivefold per doubling. `ripple_radius()` hashes its pairs and reads each pair of tokens off
-the traces of the tokens' own runs, so the stopped graph takes O(T + S^2 + V^2 S) expected time and the live graph O(T +
-S^2). The product of the two copies expanded whole, as `e9e5b450` explores it, gives the same radii and mirrored
-constants where it finishes, but takes 7.1 s and 1.8 GiB at 387 merges and exhausts the 12 GB address space at 769.
+the traces of the tokens' own runs, in fewer steps than the two have bytes, keeping each answer in two tables of a bit
+for every pair of canonical tokens while their bits come to at most `verifier::ripple_radius_adjacency_budget`, so the
+stopped graph takes O(T + S^2 + V^2 S) expected time and the live graph O(T + S^2); past the budget it reads a pair each
+time a copy at a token end may begin a token, so with L the longest canonical token's length the stopped graph takes
+O(T + L (S^2 + V^2 S)) and the live graph O(T + L S^2). The product of the two copies expanded whole, as `e9e5b450`
+explores it, gives the same radii and mirrored constants where it finishes, but takes 7.1 s and 1.8 GiB at 387 merges
+and exhausts the 12 GB address space at 769.
 
 ## **Lean 4 on Mathlib**
 
