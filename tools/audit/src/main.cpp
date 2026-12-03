@@ -311,7 +311,9 @@ void write_rules(std::ostream& out, const Lexer_spec& spec)
     {
         const auto set{token_set(spec, condition)};
 
-        auto report{audit(set, options.window_limit)};
+        const auto lexer{compile(set)};
+
+        auto report{audit(set, lexer, options.window_limit)};
 
         // The bytes asked for besides the report's own, unless already priced or certified.
         for (const auto byte : options.priced)
@@ -332,7 +334,7 @@ void write_rules(std::ostream& out, const Lexer_spec& spec)
             repaired = repairs(set, report);
         }
 
-        std::vector<Pattern_verdict> decided{};
+        auto decided{window_patterns(report, lexer, options.window_patterns)};
 
         std::optional<Windows_modulo> gained{};
 
@@ -346,27 +348,19 @@ void write_rules(std::ostream& out, const Lexer_spec& spec)
         // Asked for wherever no byte certifies.
         const auto obstruction_asked{options.obstruction && report.exact.empty()};
 
-        // All four are read off the compiled set, which is compiled only where one of them is asked for.
-        if (!options.window_patterns.empty() || windows_asked || obstruction_asked || input)
+        if (windows_asked)
         {
-            const auto lexer{compile(set)};
+            gained = windows_modulo(report, lexer);
+        }
 
-            decided = window_patterns(report, lexer, options.window_patterns);
+        if (obstruction_asked)
+        {
+            named = obstruction(report, lexer);
+        }
 
-            if (windows_asked)
-            {
-                gained = windows_modulo(report, lexer);
-            }
-
-            if (obstruction_asked)
-            {
-                named = obstruction(report, lexer);
-            }
-
-            if (input)
-            {
-                measured = supply(report, lexer, *input);
-            }
+        if (input)
+        {
+            measured = supply(report, lexer, *input);
         }
 
         return Condition_outcome{

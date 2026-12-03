@@ -397,14 +397,15 @@ void take_from_probe(Token_rule& probed, const Token_rule& rule, const unsigned 
  * the byte no rule is blamed for consuming it.
  * @param set The set as given, whose rules the shapes are read from.
  * @param edited The set normalized, the byte's own token added when no token began with it.
+ * @param compiled The edited set compiled.
  * @param before The bytes certified exactly before any edit, ascending.
  * @param byte The byte.
  * @param own The id and the priority the byte's own token takes.
  * @return The choices and the combined outcome.
  */
 [[nodiscard]] Offers shape_choices(
-        const Token_set& set, const Token_set& edited, const std::vector<unsigned char>& before,
-        const unsigned char byte, const Own_token own)
+        const Token_set& set, const Token_set& edited, const core::Lexer& compiled,
+        const std::vector<unsigned char>& before, const unsigned char byte, const Own_token own)
 {
     Offers offers{};
 
@@ -420,7 +421,7 @@ void take_from_probe(Token_rule& probed, const Token_rule& rule, const unsigned 
 
     auto probe{edited};
 
-    auto probed{compile(probe)};
+    auto probed{compiled};
 
     // Takes the byte off the probe's copy of the rule, keeps its own choices and applies its shape's edit to the set.
     const auto shape_token{[&](const std::size_t token) {
@@ -486,9 +487,9 @@ void take_from_probe(Token_rule& probed, const Token_rule& rule, const unsigned 
         return offers;
     }
 
-    const auto compiled{compile(together)};
+    const auto combined{compile(together)};
 
-    if (!matched_alone(compiled, byte))
+    if (!matched_alone(combined, byte))
     {
         together.rules.push_back(byte_rule(byte, own, narrowed_discarded));
     }
@@ -648,7 +649,7 @@ Pricing price(const Token_set& set, const unsigned char byte)
         given = outcome(edited, before, byte);
     }
 
-    auto [choices, together]{shape_choices(set, edited, before, byte, own)};
+    auto [choices, together]{shape_choices(set, edited, lexer, before, byte, own)};
 
     auto [steps, immovable, undecided]{narrowing_steps(edited, lexer, byte, own)};
 

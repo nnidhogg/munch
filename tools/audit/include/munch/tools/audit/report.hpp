@@ -181,6 +181,17 @@ struct Report
 [[nodiscard]] Report audit(const Token_set& set, std::size_t window_limit = default_window_limit);
 
 /**
+ * @brief Audits a token set given as patterns along with its compiled form, which the report reads in place of
+ *        compiling the set, the prices still compiling the sets they edit.
+ * @param set The token set.
+ * @param lexer The token set compiled, as compile() returns it.
+ * @param window_limit The longest window tried.
+ * @return The report, prices included.
+ */
+[[nodiscard]] Report audit(
+        const Token_set& set, const core::Lexer& lexer, std::size_t window_limit = default_window_limit);
+
+/**
  * @brief Audits a compiled token set.
  *
  * Every figure is the library's own decision over the lexer's tables; nothing here is estimated. The window enumeration

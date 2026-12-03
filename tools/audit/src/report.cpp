@@ -359,7 +359,14 @@ namespace
 
 Report audit(const Token_set& set, const std::size_t window_limit)
 {
-    auto report{audit(compile(set), window_limit)};
+    const auto lexer{compile(set)};
+
+    return audit(set, lexer, window_limit);
+}
+
+Report audit(const Token_set& set, const core::Lexer& lexer, const std::size_t window_limit)
+{
+    auto report{audit(lexer, window_limit)};
 
     for (const auto& [regex, id, priority, discarded] : set.rules)
     {
