@@ -51,9 +51,11 @@ The name is pronounced /mʌntʃ/, like the English *munch*, after the maximal mu
 
 - **A Real Automata Pipeline, Not a Backtracking Matcher**
 
-  Each pattern becomes an NFA (Thompson construction), is determinized (subset construction) and minimized on its own,
-  then all patterns are recombined and the whole lexer is determinized and minimized once more. Matching an input is
-  always a single deterministic pass with no backtracking.
+  Each pattern becomes an NFA (Thompson construction, a choice of literals a trie), is determinized (subset
+  construction) and minimized on its own, then all patterns are recombined and the whole lexer is determinized and
+  minimized once more. Matching follows one transition per byte examined and never backtracks among alternatives; after
+  a failed longer match, longest match resumes at the last accepting position and re-reads what lies past it, as
+  [docs/limits.md](docs/limits.md) describes.
 
 - **A Simulator Built for Throughput**
 

@@ -32,25 +32,28 @@ Below are examples of how an NFA and its corresponding DFA might look:
 
 ![Keyword NFA](keyword_nfa.svg)
 
-The NFA exactly as Thompson construction emits it for `choice(text("int"), text("if"), text("in"))`: one fresh start
-state ε-fans out to every alternative, and each branch spells its keyword independently. The non-determinism is visible
-from the start state, whose ε-closure reaches three different states on the same `i`.
+The NFA exactly as `regex::to_nfa()` emits it for `choice(text("int"), text("if"), text("in"))`. A choice whose
+alternatives are all literals is lowered to a trie, one state per distinct prefix, so the three keywords share the `i`
+they begin with, `int` and `in` share the `in` as well, and no ε-transition appears; any other choice of two
+alternatives or more unites them under a fresh start state that ε-fans out to each, as the floating point literal below
+shows, and a choice of one alternative lowers as that alternative. The trie determinizes to the same DFA as that union
+of the keywords' chains, and has five states, one per prefix, where the union has eleven, one per byte of each keyword,
+a start for each keyword and a start of its own.
 
 ### **Keyword Alternation DFA Example**
 
 ![Keyword DFA](keyword_dfa.svg)
 
-The same pattern after the full pipeline. Subset construction shares the prefixes the branches spell in parallel,
-collapsing the three `i` edges into one spine, and minimization merges the interchangeable accept states of `if` and
-`int`. The state reached by `in` is worth a look: it is accepting yet still has an outgoing `t`, which is exactly how
-the simulator implements longest-match, recording the accept and reading on.
+The same pattern after the full pipeline. The trie is already deterministic, and minimization merges the interchangeable
+accept states of `if` and `int`. The state reached by `in` is worth a look: it is accepting yet still has an outgoing
+`t`, which is exactly how the simulator implements longest-match, recording the accept and reading on.
 
 ### **Floating Point Literal NFA Example**
 
 ![Floating Point Literal NFA](floating_point_literal_nfa.svg)
 
 The Thompson NFA for a floating point literal with an optional sign and exponent. Every combinator contributes its own
-small fragment glued together with ε-transitions, which is why the raw automaton sprawls: nearly seventy states, most of
+small fragment glued together with ε-transitions, which is why the raw automaton sprawls: fifty-three states, most of
 them connected by ε-edges rather than input.
 
 ### **Floating Point Literal DFA Example**

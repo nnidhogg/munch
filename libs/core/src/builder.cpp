@@ -165,9 +165,7 @@ nfa::Builder Builder::merged_nfa() const
     }
 
     const auto lower{[this](const Pattern& pattern) {
-        const auto built{pattern.nfa.build()};
-
-        const auto determinized{determinize(built, state_limit_)};
+        const auto determinized{determinize(pattern.nfa, state_limit_)};
 
         const auto minimized{dfa::minimize(determinized)};
 

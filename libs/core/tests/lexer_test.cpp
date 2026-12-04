@@ -5570,6 +5570,64 @@ TEST_F(Lexer_test, Oversized_nfa_state_identifier_throws_before_the_count_wraps)
     EXPECT_THROW(std::ignore = determinize(nfa), std::runtime_error);
 }
 
+TEST_F(Lexer_test, Determinization_holds_each_state_set_by_its_members_so_a_long_chain_takes_linear_memory)
+{
+    // A chain of 2^19 transitions, each reading 'a', over 2^19 + 1 states, determinizes to a set of one member for
+    // every state. Held as its members, each set takes about a hundred bytes; a bit for every NFA state in every set
+    // would take 32 GiB.
+    constexpr std::size_t length{std::size_t{1} << 19};
+
+    nfa::Nfa::Transitions_t transitions{};
+
+    transitions.reserve(length);
+
+    for (std::size_t state{0}; state < length; ++state)
+    {
+        const nfa::Nfa::Key_t key{state, nfa::Label{'a'}};
+
+        transitions.emplace(key, nfa::Nfa::States_t{state + 1});
+    }
+
+    const nfa::Nfa::Accept_states_t accepts{{length, nfa::Token{0, 1}}};
+
+    const nfa::Nfa nfa{0, std::move(transitions), accepts};
+
+    const auto dfa{determinize(nfa)};
+
+    EXPECT_EQ(dfa.state_count(), length + 1);
+    EXPECT_EQ(dfa.transitions().size(), length);
+    EXPECT_EQ(dfa.advance(length - 1, 'a'), length);
+    EXPECT_TRUE(dfa.accept_states().contains(length));
+}
+
+TEST_F(Lexer_test, Determinization_takes_successors_in_unsigned_byte_order_so_00_comes_before_FF)
+{
+    // From the start the byte 00 leads to a state accepting token 1 and the byte FF to one accepting token 2.
+    // Successors are taken in ascending order as unsigned bytes, so the set after 00 is discovered first: it is DFA
+    // state 1 and its candidates are listed first, and the set after FF is state 2 and listed second.
+    nfa::Nfa::Transitions_t transitions{};
+
+    const nfa::Nfa::Key_t on_zero{0, nfa::Label{'\x00'}};
+
+    const nfa::Nfa::Key_t on_ff{0, nfa::Label{'\xFF'}};
+
+    transitions.emplace(on_zero, nfa::Nfa::States_t{1});
+    transitions.emplace(on_ff, nfa::Nfa::States_t{2});
+
+    const nfa::Nfa::Accept_states_t accepts{{1, nfa::Token{1, 1}}, {2, nfa::Token{2, 1}}};
+
+    const nfa::Nfa nfa{0, std::move(transitions), accepts};
+
+    const auto dfa{determinize(nfa)};
+
+    EXPECT_EQ(dfa.advance(0, '\x00'), 1U);
+    EXPECT_EQ(dfa.advance(0, '\xFF'), 2U);
+
+    const std::vector<std::vector<nfa::Token>> candidates{{nfa::Token{1, 1}}, {nfa::Token{2, 1}}};
+
+    EXPECT_EQ(reachable_candidates(nfa), candidates);
+}
+
 TEST_F(Lexer_test, State_limit_leaves_reasonable_grammars_untouched)
 {
     enum class Token_kind : std::uint8_t

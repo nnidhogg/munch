@@ -125,6 +125,16 @@ runs the Greek-identifier input through the XID grammar: it tracks the hand-roll
 noise (515.8 against 523.8 MiB/s median in one same-session pair): the property adds no Unicode-specific per-byte work,
 and its runtime impact is limited to the resulting DFA and table size, which for these grammars stay cache-resident.
 
+Bit sets cost memory in turn. A key with a bit for every NFA state, held once for every DFA state, grows with the
+product of the two counts, and in a large union of literals both grow with the entries: a one-rule union of 200,000 byte
+strings of up to 32 bytes determinizes to 508,507 DFA states, from 1,837,941 NFA states as the union of the strings'
+chains, whose keys alone would take 117 GB, and from 508,507 as their trie, as `regex::to_nfa()` lowers a choice of
+literals alone, whose keys would still take 32 GB. Each set is therefore held as its members in ascending order. A union
+of closures stamps the members it takes in an array kept for every union, so the stamp array needs no clearing between
+unions, and it keeps a hash of its members that does not depend on their order, so it is looked up and compared unsorted
+and only a set seen for the first time is sorted. The union of 200,000 builds in about 13 s at a peak of 0.45 GB, and
+the XID identifier pattern determinizes within a few percent of its time over bit sets.
+
 ## **The Remaining Headroom Is Parallel**
 
 The two-corpus comparison measured the bound precisely: munch's throughput is the same at under two bytes per token and

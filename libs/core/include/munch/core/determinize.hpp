@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "munch/dfa/dfa.hpp"
+#include "munch/nfa/builder.hpp"
 #include "munch/nfa/nfa.hpp"
 #include "munch/nfa/token.hpp"
 
@@ -28,6 +29,19 @@ namespace munch::core
  *         are used as given rather than remapped.
  */
 [[nodiscard]] dfa::Dfa determinize(const nfa::Nfa& nfa, std::size_t state_limit = 0);
+
+/**
+ * @brief Converts the NFA a builder holds to the equivalent DFA, as determinize() converts the NFA built from it.
+ *
+ * The construction reads the builder's tables where it holds them, so a caller that keeps the builder saves the copy
+ * build() const& would make.
+ * @param builder The builder holding the NFA to convert.
+ * @param state_limit The largest number of DFA states to discover before throwing; zero means unlimited.
+ * @return The constructed DFA, the one determinize() returns for builder.build().
+ * @throws State_limit_error If the state limit is exceeded.
+ * @throws std::runtime_error If the NFA numbers a state beyond the determinizer's 32-bit dense index.
+ */
+[[nodiscard]] dfa::Dfa determinize(const nfa::Builder& builder, std::size_t state_limit = 0);
 
 /**
  * @brief Walks determinize()'s subset construction and reports the accepting candidates of every subset it discovers.

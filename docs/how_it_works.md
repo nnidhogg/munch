@@ -24,7 +24,8 @@ regex combinators ──▶ NFA (Thompson construction)
 ```
 
 1. **Regex → NFA.** Each combinator (`concat`, `choice`, `kleene`, ...) knows how to lower itself to an `nfa::Builder`
-   fragment; composing combinators composes NFA fragments.
+   fragment; composing combinators composes NFA fragments. A `choice` of literals alone lowers to a trie, one state per
+   distinct prefix with no ε-transition, which determinizes to the same DFA as the union of the literals' chains.
 2. **Per-pattern determinization.** Every registered pattern's NFA is independently turned into a DFA by subset
    construction and minimized. This resolves the non-determinism a single pattern's own combinators introduce (e.g. the
    branching in `choice` or the loop in `kleene`) before patterns ever interact.

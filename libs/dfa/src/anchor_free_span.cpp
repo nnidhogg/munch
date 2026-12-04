@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <ranges>
 #include <set>
@@ -214,36 +215,49 @@ private:
     using Index_t = std::uint32_t;
 
     /**
-     * @brief An out-edge of the product graph.
+     * @brief An out-edge of the product graph, in 32 bits: the node entered in 31, whether the byte read lies in the
+     *        stretch in the last, so a graph holds fewer than 2^31 nodes.
      */
     struct Edge
     {
         /**
          * @brief The node entered.
          */
-        Index_t target{};
+        Index_t target : 31 {};
 
         /**
          * @brief Whether the byte read lies in the stretch.
          */
-        bool inside{};
+        Index_t inside : 1 {};
     };
 
     /**
-     * @brief The product graph: the nodes in the order found, the start node first, and each node's out-edges, one edge
-     *        per class of bytes the walk cannot tell apart.
+     * @brief The product graph: the nodes in the order found, the start node first, and their out-edges, held in one
+     *        array node after node.
      */
     struct Graph
     {
+        /**
+         * @brief Returns a node's out-edges.
+         * @param at The node's index.
+         * @return Its edges, in the order found.
+         */
+        [[nodiscard]] std::span<const Edge> out(Index_t at) const;
+
         /**
          * @brief The nodes, by index.
          */
         std::vector<Node> nodes{};
 
         /**
-         * @brief Each node's out-edges.
+         * @brief Every node's out-edges, node after node in index order.
          */
-        std::vector<std::vector<Edge>> edges{};
+        std::vector<Edge> edges{};
+
+        /**
+         * @brief Where each node's out-edges begin in edges, by index, and after the last node's, where they end.
+         */
+        std::vector<std::size_t> first{};
     };
 
     /**
@@ -476,11 +490,11 @@ bool Span_walk::unbounded_token(const Simulator& simulator)
 
 Span_walk::Graph Span_walk::explore(const Simulator& simulator) const
 {
-    Graph graph{.nodes = {start(simulator)}, .edges = {{}}};
+    Graph graph{.nodes = {start(simulator)}, .edges = {}, .first = {}};
 
     std::map<Node, Index_t> index{{start(simulator), 0}};
 
-    const auto add_edge{[&graph, &index](const Index_t at, Node target, const bool inside) {
+    const auto add_edge{[&graph, &index](Node target, const bool inside) {
         const auto number{static_cast<Index_t>(graph.nodes.size())};
 
         const auto [entry, added]{index.try_emplace(std::move(target), number)};
@@ -490,14 +504,13 @@ Span_walk::Graph Span_walk::explore(const Simulator& simulator) const
         if (added)
         {
             graph.nodes.push_back(node);
-
-            graph.edges.emplace_back();
         }
 
-        graph.edges[at].push_back(Edge{.target = entered, .inside = inside});
+        // Every edge is added while its source is expanded, so a node's edges follow those of the nodes before it.
+        graph.edges.push_back(Edge{.target = entered, .inside = inside});
     }};
 
-    const auto follow{[&](const Index_t at, const Node& node, const unsigned char byte, const bool mark) {
+    const auto follow{[&](const Node& node, const unsigned char byte, const bool mark) {
         if (mark && !simulator.is_accepting(node.reading))
         {
             return;
@@ -516,7 +529,7 @@ Span_walk::Graph Span_walk::explore(const Simulator& simulator) const
 
         for (auto [target, inside] : stretch(*next, ages))
         {
-            add_edge(at, std::move(target), inside);
+            add_edge(std::move(target), inside);
         }
     }};
 
@@ -526,16 +539,29 @@ Span_walk::Graph Span_walk::explore(const Simulator& simulator) const
     {
         const auto node{graph.nodes[at]};
 
+        graph.first.push_back(graph.edges.size());
+
         for (const auto byte : bytes)
         {
             for (const auto mark : {false, true})
             {
-                follow(at, node, byte, mark);
+                follow(node, byte, mark);
             }
         }
     }
 
+    graph.first.push_back(graph.edges.size());
+
     return graph;
+}
+
+std::span<const Span_walk::Edge> Span_walk::Graph::out(const Index_t at) const
+{
+    const auto begin{first[at]};
+
+    const auto count{first[at + 1] - begin};
+
+    return std::span{edges}.subspan(begin, count);
 }
 
 std::vector<unsigned char> Span_walk::representatives(const Simulator& simulator) const
@@ -752,13 +778,30 @@ std::vector<std::pair<Span_walk::Node, bool>> Span_walk::stretch(
 
 std::vector<bool> Span_walk::endable(const Simulator& simulator, const Graph& graph)
 {
-    std::vector<std::vector<Index_t>> into(graph.nodes.size());
+    const auto count{graph.nodes.size()};
 
-    for (Index_t at{0}; at < graph.nodes.size(); ++at)
+    // The edges reversed into one array: the sources of the edges into each node, in index order, from where its own
+    // begin, which a count of each node's incoming edges places.
+    std::vector<std::size_t> first_into(count + 1, 0);
+
+    for (const auto edge : graph.edges)
     {
-        for (const auto& [target, inside] : graph.edges[at])
+        ++first_into[edge.target + 1];
+    }
+
+    std::partial_sum(first_into.cbegin(), first_into.cend(), first_into.begin());
+
+    std::vector<Index_t> into(graph.edges.size());
+
+    auto next_into{first_into};
+
+    for (Index_t at{0}; at < count; ++at)
+    {
+        for (const auto edge : graph.out(at))
         {
-            into[target].push_back(at);
+            into[next_into[edge.target]] = at;
+
+            ++next_into[edge.target];
         }
     }
 
@@ -782,7 +825,9 @@ std::vector<bool> Span_walk::endable(const Simulator& simulator, const Graph& gr
 
         pending.pop_front();
 
-        for (const auto source : into[at])
+        const auto sources{std::span{into}.subspan(first_into[at], first_into[at + 1] - first_into[at])};
+
+        for (const auto source : sources)
         {
             if (finishing[source])
             {
@@ -810,7 +855,7 @@ std::optional<std::size_t> Span_walk::longest_stretch(const Graph& graph, const 
             return targets;
         }
 
-        for (const auto& edge : graph.edges[at] | std::views::filter(inside_endable))
+        for (const auto& edge : graph.out(static_cast<Index_t>(at)) | std::views::filter(inside_endable))
         {
             targets.push_back(edge.target);
         }

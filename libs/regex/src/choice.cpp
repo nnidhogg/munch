@@ -1,12 +1,62 @@
 #include <algorithm>
 #include <iterator>
+#include <map>
 #include <stdexcept>
+#include <utility>
+#include <variant>
 #include <vector>
 
 #include "munch/regex/regex.hpp"
 
 namespace munch::regex
 {
+namespace
+{
+/**
+ * @brief Builds the trie of a choice of texts: one state per distinct prefix, the initial state the empty one, and
+ *        each text's whole spelling accepting.
+ *
+ * The trie has no epsilon transition, and subset construction finds the same prefixes in it as in the union of the
+ * texts' chains, in the same order, so it determinizes to the same DFA; it holds one state per prefix where the union
+ * holds one per byte of every text, a start for each text and a start of its own.
+ * @param texts The alternatives, each a Text node.
+ * @return NFA builder representing the choice.
+ */
+[[nodiscard]] nfa::Builder trie_of(const std::vector<Regex>& texts)
+{
+    nfa::Builder trie{};
+
+    std::map<std::pair<nfa::Nfa::State_t, char>, nfa::Nfa::State_t> children{};
+
+    const auto child{[&trie, &children](const nfa::Nfa::State_t parent, const char byte) {
+        const auto [entry, added]{children.try_emplace({parent, byte}, 0)};
+
+        auto& [edge, state]{*entry};
+
+        if (added)
+        {
+            state = trie.next_state();
+
+            trie.add_transition(parent, nfa::Label{byte}, state);
+        }
+
+        return state;
+    }};
+
+    for (const auto& regex : texts)
+    {
+        const auto& [text]{std::get<Text>(regex.node)};
+
+        const auto spelled{std::ranges::fold_left(text, trie.init_state(), child)};
+
+        trie.add_accept_state(spelled);
+    }
+
+    return trie;
+}
+
+} // namespace
+
 nfa::Builder to_nfa(const Choice& choice)
 {
     if (choice.regexes.empty())
@@ -18,6 +68,13 @@ nfa::Builder to_nfa(const Choice& choice)
     if (choice.regexes.size() == 1)
     {
         return to_nfa(choice.regexes.front());
+    }
+
+    const auto is_text{[](const Regex& regex) { return std::holds_alternative<Text>(regex.node); }};
+
+    if (std::ranges::all_of(choice.regexes, is_text))
+    {
+        return trie_of(choice.regexes);
     }
 
     // Union the alternatives under one fresh start state:

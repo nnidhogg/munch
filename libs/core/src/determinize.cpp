@@ -2,17 +2,16 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <boost/container_hash/hash.hpp>
 #include <concepts>
 #include <cstdint>
+#include <deque>
 #include <limits>
 #include <optional>
-#include <queue>
 #include <ranges>
 #include <stdexcept>
 #include <tuple>
-#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -24,12 +23,131 @@ namespace munch::core
 namespace
 {
 /**
- * @brief Determinizes an NFA by subset construction over dense bit sets.
+ * @brief A set of dense state indices built by insertion, its members listed in the order they were inserted.
+ *
+ * Membership is a stamp per index: an index belongs when its stamp is the set's current one, and clearing the set takes
+ * a new stamp, so a clear costs nothing per index and one set serves every union of a construction. The stamps are 64
+ * bits wide, more than any construction takes. The set keeps the hash of its members as it takes them, the sum of each
+ * member's hash, which does not depend on their order.
+ */
+class Stamped_set
+{
+public:
+    /**
+     * @brief Creates an empty set over the indices below a count.
+     * @param count The number of dense indices.
+     */
+    explicit Stamped_set(const std::size_t count) : stamps_(count, 0) {}
+
+    /**
+     * @brief Empties the set.
+     */
+    void clear() noexcept
+    {
+        members_.clear();
+
+        hash_ = 0;
+
+        ++stamp_;
+    }
+
+    /**
+     * @brief Returns whether the set holds the index.
+     * @param index The index to look for.
+     * @return Whether its stamp is the set's current one.
+     */
+    [[nodiscard]] bool contains(const std::uint32_t index) const noexcept { return stamps_[index] == stamp_; }
+
+    /**
+     * @brief Adds the index to the set, after the members it holds, unless the set already holds it.
+     * @param index The index to add.
+     */
+    void insert(const std::uint32_t index)
+    {
+        if (contains(index))
+        {
+            return;
+        }
+
+        stamps_[index] = stamp_;
+
+        members_.push_back(index);
+
+        std::size_t member_hash{0};
+
+        boost::hash_combine(member_hash, index);
+
+        hash_ += member_hash;
+    }
+
+    /**
+     * @brief Returns the members, in the order they were inserted.
+     * @return The members.
+     */
+    [[nodiscard]] const std::vector<std::uint32_t>& members() const noexcept { return members_; }
+
+    /**
+     * @brief Returns the members in ascending order.
+     * @return A sorted copy of the members.
+     */
+    [[nodiscard]] std::vector<std::uint32_t> sorted() const
+    {
+        auto members{members_};
+
+        std::ranges::sort(members);
+
+        return members;
+    }
+
+    /**
+     * @brief Returns the hash of the members, the same in whatever order they were inserted.
+     * @return The sum of the members' hashes.
+     */
+    [[nodiscard]] std::size_t hash() const noexcept { return hash_; }
+
+private:
+    /**
+     * @brief The stamp of the set that last took each index; zero for none.
+     */
+    std::vector<std::uint64_t> stamps_;
+
+    /**
+     * @brief The stamp of the set held now.
+     */
+    std::uint64_t stamp_{1};
+
+    /**
+     * @brief The members.
+     */
+    std::vector<std::uint32_t> members_{};
+
+    /**
+     * @brief The sum of the members' hashes.
+     */
+    std::size_t hash_{0};
+};
+
+/**
+ * @brief An NFA's tables as the construction reads them, held by an NFA or by the builder that makes one.
+ */
+template <typename Automaton>
+concept Nfa_tables = requires(const Automaton& automaton) {
+    { automaton.init_state() } -> std::same_as<nfa::Nfa::State_t>;
+    { automaton.transitions() } -> std::same_as<const nfa::Nfa::Transitions_t&>;
+    { automaton.accept_states() } -> std::same_as<const nfa::Nfa::Accept_states_t&>;
+};
+
+/**
+ * @brief Determinizes an NFA by subset construction over sorted member lists.
  *
  * A reachable state set of a byte-expanded Unicode class holds thousands of members, and the construction visits every
  * set once per distinct symbol, so set membership, union, and identity must not cost a tree node each. The states are
- * projected onto dense indices once; a set is then a vector of words, a closure is a precomputed member list unioned by
- * setting bits, and a set's identity is the hash of its words. Closure is transitive, so a target already present
+ * projected onto dense indices once; a closure is then a precomputed member list, a union stamps the members it takes,
+ * so that the stamp array needs no clearing between unions, and a set is held once, as its members in ascending order.
+ * A union is looked up by a hash of its members that does not depend on their order, kept as it takes them, and
+ * compared by its stamps, so only a set seen for the first time is sorted. A set costs memory for its members alone: a
+ * key with a bit for every NFA state would cost the NFA's size for every DFA state, quadratic memory for a large union
+ * of literals, whose two counts both grow with its entries. Closure is transitive, so a target already present
  * contributes nothing and its closure is skipped whole.
  */
 class Determinizer
@@ -37,11 +155,15 @@ class Determinizer
 public:
     /**
      * @brief Projects the NFA onto dense state indices: its symbol moves, epsilon targets and accepting tokens.
+     *
+     * The tables are read once and not kept, so a builder's are read where it holds them, with no NFA built from them.
+     * @tparam Automaton The NFA or its builder.
      * @param nfa The NFA to determinize.
      * @param state_limit The largest number of DFA states to discover before throwing; zero means unlimited.
      * @throws std::runtime_error If the NFA numbers a state beyond the 32-bit dense index.
      */
-    explicit Determinizer(const nfa::Nfa& nfa, const std::size_t state_limit)
+    template <Nfa_tables Automaton>
+    explicit Determinizer(const Automaton& nfa, const std::size_t state_limit)
         : Determinizer{nfa, state_limit, state_count(nfa)}
     {}
 
@@ -83,11 +205,6 @@ public:
     }
 
 private:
-    /**
-     * @brief A set of NFA states as one bit per dense state index.
-     */
-    using Bits_t = std::vector<std::uint64_t>;
-
     /**
      * @brief A list of NFA states as dense indices.
      */
@@ -136,50 +253,137 @@ private:
     using Buckets_t = std::array<std::vector<Edge>, symbol_count>;
 
     /**
-     * @brief Hasher for a set of states, combining the hashes of its words.
+     * @brief A discovered state set and the DFA state it becomes.
      */
-    struct Words_hash
+    struct Subset
     {
         /**
-         * @brief Hashes the set's words.
-         * @param bits The set to hash.
-         * @return The combined hash of the words.
+         * @brief The set's members, in ascending order.
          */
-        std::size_t operator()(const Bits_t& bits) const noexcept
-        {
-            return boost::hash_range(bits.cbegin(), bits.cend());
-        }
+        Members_t members{};
+
+        /**
+         * @brief The DFA state of the set.
+         */
+        dfa::Dfa::State_t state{};
+
+        /**
+         * @brief The hash of the members, as the union that found the set kept it.
+         */
+        std::size_t hash{};
     };
 
     /**
-     * @brief The DFA state of every state set discovered so far.
+     * @brief The discovered state sets in discovery order, each numbered by its position and kept in place once added.
      */
-    using Ids_t = std::unordered_map<Bits_t, dfa::Dfa::State_t, Words_hash>;
+    using Subsets_t = std::deque<Subset>;
 
     /**
-     * @brief The discovered state sets not yet expanded, with their DFA states, in discovery order.
+     * @brief Hashes a discovered set by its number, or a union by its members, alike, so the index of discovered sets
+     *        holds numbers and is searched by a union before it has a number.
      */
-    using Queue_t = std::queue<std::pair<Bits_t, dfa::Dfa::State_t>>;
+    struct Number_hash
+    {
+        /**
+         * @brief Admits lookups by a union beside lookups by number.
+         */
+        using is_transparent = void;
+
+        /**
+         * @brief Returns the hash of the set with this number.
+         * @param number The set's number.
+         * @return The hash of its members.
+         */
+        std::size_t operator()(const std::size_t number) const noexcept { return subsets[number].hash; }
+
+        /**
+         * @brief Returns the hash of a union by its members.
+         * @param united The union.
+         * @return The hash of its members.
+         */
+        std::size_t operator()(const Stamped_set& united) const noexcept { return united.hash(); }
+
+        /**
+         * @brief The discovered sets, numbered by position.
+         */
+        const Subsets_t& subsets;
+    };
 
     /**
-     * @brief The number of bits in one word of a state set.
+     * @brief Compares discovered sets by number with each other and with a union.
      */
-    static constexpr std::size_t word_bits{64};
+    struct Number_equal
+    {
+        /**
+         * @brief Admits comparisons with a union beside comparisons of numbers.
+         */
+        using is_transparent = void;
+
+        /**
+         * @brief Returns whether the sets with these numbers are equal.
+         * @param left The first set's number.
+         * @param right The second set's number.
+         * @return True when their members are equal.
+         */
+        bool operator()(const std::size_t left, const std::size_t right) const
+        {
+            return subsets[left].members == subsets[right].members;
+        }
+
+        /**
+         * @brief Returns whether the set with this number has the members of a union.
+         *
+         * Neither holds a member twice, so the two are equal when they have as many members and the union holds every
+         * member of the set; sets whose hashes differ are told apart first.
+         * @param number The discovered set's number.
+         * @param united The union.
+         * @return True when they are equal.
+         */
+        bool operator()(const std::size_t number, const Stamped_set& united) const
+        {
+            const auto& [members, state, hash]{subsets[number]};
+
+            if (hash != united.hash() || members.size() != united.members().size())
+            {
+                return false;
+            }
+
+            const auto held{[&united](const std::uint32_t member) { return united.contains(member); }};
+
+            return std::ranges::all_of(members, held);
+        }
+
+        /**
+         * @brief Returns whether a union has the members of the set with this number.
+         * @param united The union.
+         * @param number The discovered set's number.
+         * @return True when they are equal.
+         */
+        bool operator()(const Stamped_set& united, const std::size_t number) const { return (*this)(number, united); }
+
+        /**
+         * @brief The discovered sets, numbered by position.
+         */
+        const Subsets_t& subsets;
+    };
 
     /**
      * @brief Sizes every per-state table for the NFA's dense indices and files its transitions and accept states.
+     * @tparam Automaton The NFA or its builder.
      * @param nfa The NFA to determinize.
      * @param state_limit The largest number of DFA states to discover before throwing; zero means unlimited.
      * @param count The number of dense indices the NFA's states need, as state_count() returns it.
      */
-    Determinizer(const nfa::Nfa& nfa, const std::size_t state_limit, const std::size_t count)
+    template <Nfa_tables Automaton>
+    Determinizer(const Automaton& nfa, const std::size_t state_limit, const std::size_t count)
         : state_limit_{state_limit}
-        , words_{(count + word_bits - 1) / word_bits}
         , init_{static_cast<std::uint32_t>(nfa.init_state())}
         , moves_(count)
         , epsilon_(count)
         , closures_(count)
         , accepts_(count)
+        , united_{count}
+        , seen_{count}
     {
         index_transitions(nfa);
 
@@ -193,11 +397,13 @@ private:
      * wrap for a hand-built NFA whose highest state is the largest std::size_t. Dense indices are 32 bits, and
      * identifiers are used as given rather than remapped, so a sparse NFA numbering states beyond that range is
      * rejected rather than silently truncated onto them.
+     * @tparam Automaton The NFA or its builder.
      * @param nfa The NFA to measure.
      * @return One past the highest state identifier the NFA names.
      * @throws std::runtime_error If that identifier does not fit the 32-bit dense index.
      */
-    [[nodiscard]] static std::size_t state_count(const nfa::Nfa& nfa)
+    template <Nfa_tables Automaton>
+    [[nodiscard]] static std::size_t state_count(const Automaton& nfa)
     {
         auto highest{nfa.init_state()};
 
@@ -221,9 +427,11 @@ private:
     /**
      * @brief Files every NFA transition under its source state: a symbol one as a move, an epsilon one as the state's
      *        epsilon targets.
+     * @tparam Automaton The NFA or its builder.
      * @param nfa The NFA whose transitions are filed.
      */
-    void index_transitions(const nfa::Nfa& nfa)
+    template <Nfa_tables Automaton>
+    void index_transitions(const Automaton& nfa)
     {
         for (const auto& [key, targets] : nfa.transitions())
         {
@@ -246,9 +454,11 @@ private:
 
     /**
      * @brief Files the accepting token of every NFA accept state.
+     * @tparam Automaton The NFA or its builder.
      * @param nfa The NFA whose accept states are filed.
      */
-    void index_accepts(const nfa::Nfa& nfa)
+    template <Nfa_tables Automaton>
+    void index_accepts(const Automaton& nfa)
     {
         for (const auto& [state, token] : nfa.accept_states())
         {
@@ -271,53 +481,47 @@ private:
     {
         dfa::Builder builder{};
 
-        Bits_t initial(words_, 0);
+        united_.clear();
 
-        add_closure(initial, init_);
+        add_closure(init_);
 
-        Ids_t ids{{initial, builder.init_state()}};
+        // Each set is held once, in the list of subsets in the order they were discovered, which is also the queue; the
+        // index holds their numbers in that list, and a number always names the same set.
+        Subsets_t subsets{{.members = united_.sorted(), .state = builder.init_state(), .hash = united_.hash()}};
 
-        Queue_t queue{};
-
-        queue.emplace(std::move(initial), builder.init_state());
-
-        Members_t members{};
+        std::unordered_set<std::size_t, Number_hash, Number_equal> index{
+                {0},
+                1,
+                Number_hash{.subsets = subsets},
+                Number_equal{.subsets = subsets}};
 
         std::vector<unsigned char> symbols{};
 
         Buckets_t buckets{};
 
-        Bits_t scratch(words_, 0);
-
-        const auto state_of{[&](const Bits_t& set) {
-            if (const auto found{ids.find(set)}; found != ids.cend())
+        const auto state_of{[&](const Stamped_set& united) {
+            if (const auto found{index.find(united)}; found != index.cend())
             {
-                const auto& [known_set, known_state]{*found};
-
-                return known_state;
+                return subsets[*found].state;
             }
 
-            if (state_limit_ != 0 && ids.size() >= state_limit_)
+            if (state_limit_ != 0 && subsets.size() >= state_limit_)
             {
                 throw State_limit_error{state_limit_};
             }
 
             const auto state{builder.next_state()};
 
-            ids.emplace(set, state);
+            subsets.push_back({.members = united.sorted(), .state = state, .hash = united.hash()});
 
-            queue.emplace(set, state);
+            index.insert(subsets.size() - 1);
 
             return state;
         }};
 
-        while (!queue.empty())
+        for (std::size_t next{0}; next < subsets.size(); ++next)
         {
-            const auto [bits, dfa_state]{std::move(queue.front())};
-
-            queue.pop();
-
-            list_members(bits, members);
+            const auto& [members, dfa_state, hash]{subsets[next]};
 
             if (const auto token{accept_of(members)})
             {
@@ -332,11 +536,11 @@ private:
 
             for (const auto symbol : symbols)
             {
-                unite_targets(buckets[symbol], scratch);
+                unite_targets(buckets[symbol]);
 
                 buckets[symbol].clear();
 
-                const auto target{state_of(scratch)};
+                const auto target{state_of(united_)};
 
                 const dfa::Label label{static_cast<char>(symbol)};
 
@@ -348,34 +552,22 @@ private:
     }
 
     /**
-     * @brief Adds a state's epsilon closure to a set, unless the set already holds the state.
+     * @brief Adds a state's epsilon closure to the set being united, unless the set already holds the state.
      *
      * Closure is transitive, so a state already present has its whole closure present too.
-     * @param bits The set to add to.
      * @param state The state whose closure is added.
      */
-    void add_closure(Bits_t& bits, const std::uint32_t state)
+    void add_closure(const std::uint32_t state)
     {
-        if (contains(bits, state))
+        if (united_.contains(state))
         {
             return;
         }
 
         for (const auto member : closure_of(state))
         {
-            insert(bits, member);
+            united_.insert(member);
         }
-    }
-
-    /**
-     * @brief Returns whether the set holds the state.
-     * @param bits The set.
-     * @param state The state to look for.
-     * @return Whether the state's bit is set.
-     */
-    [[nodiscard]] static bool contains(const Bits_t& bits, const std::uint32_t state) noexcept
-    {
-        return ((bits[state / word_bits] >> (state % word_bits)) & 1U) != 0;
     }
 
     /**
@@ -392,62 +584,23 @@ private:
             return closures_[state];
         }
 
-        Members_t result{state};
+        seen_.clear();
 
-        Bits_t seen(words_, 0);
+        seen_.insert(state);
 
-        insert(seen, state);
-
-        for (std::size_t index{0}; index < result.size(); ++index)
+        for (std::size_t index{0}; index < seen_.members().size(); ++index)
         {
-            for (const auto next : epsilon_[result[index]])
+            const auto reached{seen_.members()[index]};
+
+            for (const auto next : epsilon_[reached])
             {
-                if (contains(seen, next))
-                {
-                    continue;
-                }
-
-                insert(seen, next);
-
-                result.push_back(next);
+                seen_.insert(next);
             }
         }
 
-        closures_[state] = std::move(result);
+        closures_[state] = seen_.members();
 
         return closures_[state];
-    }
-
-    /**
-     * @brief Inserts the state into the set.
-     * @param bits The set.
-     * @param state The state to insert.
-     */
-    static void insert(Bits_t& bits, const std::uint32_t state) noexcept
-    {
-        bits[state / word_bits] |= 1ULL << (state % word_bits);
-    }
-
-    /**
-     * @brief Lists the members of a state set in ascending order.
-     * @param bits The state set.
-     * @param members Receives the members, replacing what it held.
-     */
-    void list_members(const Bits_t& bits, Members_t& members) const
-    {
-        members.clear();
-
-        for (std::size_t word{0}; word < words_; ++word)
-        {
-            for (auto rest{bits[word]}; rest != 0; rest &= rest - 1)
-            {
-                const auto bit{static_cast<std::size_t>(std::countr_zero(rest))};
-
-                const auto member{static_cast<std::uint32_t>(word * word_bits + bit)};
-
-                members.push_back(member);
-            }
-        }
     }
 
     /**
@@ -520,19 +673,18 @@ private:
     }
 
     /**
-     * @brief Replaces a set with the union of the closures of the targets of one symbol's edges.
+     * @brief Makes the set being united the union of the closures of the targets of one symbol's edges.
      * @param edges The edges of one symbol.
-     * @param scratch Receives the union, replacing what it held.
      */
-    void unite_targets(const std::vector<Edge>& edges, Bits_t& scratch)
+    void unite_targets(const std::vector<Edge>& edges)
     {
-        std::ranges::fill(scratch, 0);
+        united_.clear();
 
         for (const auto [member, index] : edges)
         {
             for (const auto target : moves_[member][index].targets)
             {
-                add_closure(scratch, target);
+                add_closure(target);
             }
         }
     }
@@ -541,11 +693,6 @@ private:
      * @brief The determinization cap; zero means unlimited.
      */
     std::size_t state_limit_;
-
-    /**
-     * @brief The number of 64-bit words a state set occupies.
-     */
-    std::size_t words_;
 
     /**
      * @brief The NFA's initial state as a dense index.
@@ -571,6 +718,16 @@ private:
      * @brief The accepting token of each state, if any.
      */
     std::vector<std::optional<nfa::Token>> accepts_;
+
+    /**
+     * @brief The set each union of closures is built in, the initial set's and every successor's.
+     */
+    Stamped_set united_;
+
+    /**
+     * @brief The states a closure's breadth-first search has seen, in the order it saw them.
+     */
+    Stamped_set seen_;
 };
 
 } // namespace
@@ -578,6 +735,11 @@ private:
 dfa::Dfa determinize(const nfa::Nfa& nfa, const std::size_t state_limit)
 {
     return Determinizer{nfa, state_limit}.run();
+}
+
+dfa::Dfa determinize(const nfa::Builder& builder, const std::size_t state_limit)
+{
+    return Determinizer{builder, state_limit}.run();
 }
 
 std::vector<std::vector<nfa::Token>> reachable_candidates(const nfa::Nfa& nfa, const std::size_t state_limit)
