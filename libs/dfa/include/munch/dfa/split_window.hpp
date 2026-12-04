@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "munch/dfa/simulator.hpp"
 
@@ -63,6 +64,124 @@ struct Shortest_window
  *        hundred megabytes at a few thousand states.
  */
 inline constexpr std::size_t shortest_window_budget{1U << 20U};
+
+/**
+ * @brief The cloud of hypotheses is_split_window() decides by, read a byte at a time: after each byte, whether the
+ *        bytes read since the walk began are a certified split window, and at which origin.
+ *
+ * Each live state holds one of three statuses: empty; single, holding one hypothesis whose token began inside the bytes
+ * read, with that origin kept beside it; or blocked, holding a hypothesis whose token began before them or more than
+ * one. These are the split-windows paper's three statuses, which decide the cloud's verdict, and a single state's
+ * origin moves with its one hypothesis, so after every byte the walk holds exactly the verdict is_split_window()
+ * reaches on the bytes read: certified when no state is blocked and one alone is single, at that state's origin. The
+ * walk is built in time linear in the states, and a step reads each occupied state a fixed number of times and sorts
+ * nothing, so one walk decides every window beginning where it began, of every length up to the bytes read, at a cost
+ * linear in the states plus those bytes times one more than the live states, and is_split_window() is this walk read
+ * after the window's last byte, or where its cloud empties, since a walk that empties stays empty, which no walk over a
+ * factor of a completely tokenizable input does. A reset returns the walk to no bytes read in time linear in the
+ * states, keeping its storage, so one walk serves every start a caller walks from.
+ *
+ * The occupied states sit at the front of one array with room for every state, each entry holding the state, whether it
+ * is blocked and a single state's origin. A step writes the next cloud at that front over the entries it has read,
+ * since each state it reads moves to at most one, and a second array keeps where each state was last written, which
+ * holds it in the next cloud exactly when that place lies in the part written and the entry there names it. On x86-64
+ * the two take 20 bytes for every state.
+ */
+class Window_walk
+{
+public:
+    /**
+     * @brief Constructs the walk over no bytes, every live state blocked, since every hypothesis began before them.
+     * @param simulator The compiled token set; it must outlive the walk.
+     */
+    explicit Window_walk(const Simulator& simulator);
+
+    /**
+     * @brief Copies a walk, the copy going on from the same bytes read in storage of its own.
+     * @param other The walk to copy.
+     */
+    Window_walk(const Window_walk& other) = default;
+
+    /**
+     * @brief Takes a walk's cloud and storage over, leaving the source with no hypothesis.
+     * @param other The walk to move from.
+     */
+    Window_walk(Window_walk&& other) noexcept;
+
+    /**
+     * @brief Returns the walk to no bytes read, every live state blocked, as constructed, keeping its storage.
+     */
+    void reset();
+
+    /**
+     * @brief Reads one more byte into the cloud.
+     *
+     * Every hypothesis advances or dies; a token begins at this byte where some hypothesis accepted before it, and
+     * reading from a non-re-entrant initial state begins one here too, whatever the hypothesis carried in.
+     * @param byte The byte read.
+     */
+    void step(unsigned char byte);
+
+    /**
+     * @brief Returns whether some hypothesis survives the bytes read.
+     * @return True while the cloud is nonempty.
+     */
+    [[nodiscard]] bool alive() const noexcept;
+
+    /**
+     * @brief Returns the origin at which the bytes read are certified, is_split_window()'s verdict on them.
+     * @return The in-window origin every surviving hypothesis agrees on, or std::nullopt when the bytes read are
+     *         refused.
+     */
+    [[nodiscard]] std::optional<std::size_t> certified() const noexcept;
+
+private:
+    /**
+     * @brief An occupied state, blocked or single with the origin of its one hypothesis.
+     */
+    struct Occupant
+    {
+        /**
+         * @brief The state, a number below 2^32 - 1, the bound the simulator's tables put on the states.
+         */
+        std::uint32_t state{0};
+
+        /**
+         * @brief Whether the state holds a hypothesis whose token began before the bytes read, or more than one.
+         */
+        bool blocked{};
+
+        /**
+         * @brief The origin of the one hypothesis of a single state, an offset into the bytes read.
+         */
+        std::size_t origin{0};
+    };
+
+    /**
+     * @brief The number of bytes read, the origin of a token that begins at the next byte.
+     */
+    std::size_t read_{0};
+
+    /**
+     * @brief The compiled token set.
+     */
+    const Simulator& simulator_;
+
+    /**
+     * @brief Room for every state, the first count_ entries the states occupied after the bytes read.
+     */
+    std::vector<Occupant> occupied_{};
+
+    /**
+     * @brief The number of states occupied after the bytes read.
+     */
+    std::size_t count_{0};
+
+    /**
+     * @brief Where each state was last written in occupied_, by state, its place while it is occupied.
+     */
+    std::vector<std::uint32_t> places_{};
+};
 
 /**
  * @brief Decides whether the given byte string is a certified split window, returning the covering origin.

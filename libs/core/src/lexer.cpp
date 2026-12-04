@@ -22,6 +22,9 @@ std::optional<Lexer::Certified_start> Lexer::next_certified_evidence(
 
     Window_planner planner{};
 
+    // Built by the planner at the first start it walks, then kept across the positions.
+    std::optional<dfa::Window_walk> cloud{};
+
     for (std::size_t at{from}; at < input.size(); ++at)
     {
         if (has_byte_certificates && is_split_point(input[at]))
@@ -29,7 +32,7 @@ std::optional<Lexer::Certified_start> Lexer::next_certified_evidence(
             return Certified_start{.start = at, .evidence_begin = at, .evidence_end = at + 1, .window = false};
         }
 
-        const auto found{planner.window_at(simulator_, input.begin(), input.size(), at)};
+        const auto found{planner.window_at(simulator_, cloud, input.begin(), input.size(), at)};
 
         if (!found)
         {

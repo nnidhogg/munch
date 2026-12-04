@@ -1,7 +1,9 @@
 #ifndef MUNCH_LIBS_DFA_INCLUDE_MUNCH_DFA_SIMULATOR_HPP
 #define MUNCH_LIBS_DFA_INCLUDE_MUNCH_DFA_SIMULATOR_HPP
 
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -57,8 +59,9 @@ namespace munch::dfa
  * matched Token is resolved exactly once after the scan.
  *
  * The one-line table reads stay in this header rather than the source, against the usual rule: core::Lexer's
- * chunk_boundaries() calls is_split_point() once per byte, and moving the eight of them out cost 22% on plan/rare and
- * 24% on plan/absent, measured at 16 MiB over fifteen passes.
+ * chunk_boundaries() calls is_split_point() once per byte unless exactly one byte certifies and the input is contiguous
+ * nonvolatile one-byte elements, and moving the eight of them out cost that byte loop 22% on plan/rare's input and 24%
+ * on plan/absent's, measured at 16 MiB over fifteen passes.
  *
  * Beside the scan, the class carries what construction derives: the byte certificates and the mandatory window core.
  * The decisions built on the compiled machine live beside it as free functions over its read-only view, state_count()
@@ -192,6 +195,37 @@ public:
     [[nodiscard]] bool has_split_points() const noexcept
     {
         return (split_points_[0] | split_points_[1] | split_points_[2] | split_points_[3]) != 0;
+    }
+
+    /**
+     * @brief Returns the split point when the token set certifies exactly one symbol.
+     *
+     * Read off the certificate as has_split_points() is, so it reports the useful subset too. Over a contiguous input
+     * of nonvolatile one-byte elements, core::Lexer's chunk_boundaries() compares the first elements it reads for each
+     * cut with that one symbol directly and, where none of them holds it, searches the ones after them with
+     * std::memchr.
+     * @return The one symbol that is a split point, or std::nullopt when none or more than one is.
+     */
+    [[nodiscard]] std::optional<char> sole_split_point() const noexcept
+    {
+        const auto [first, second, third, fourth]{split_points_};
+
+        const auto count{std::popcount(first) + std::popcount(second) + std::popcount(third) + std::popcount(fourth)};
+
+        if (count != 1)
+        {
+            return std::nullopt;
+        }
+
+        const auto word{std::ranges::find_if(split_points_, [](const std::uint64_t bits) { return bits != 0; })};
+
+        const auto words_before{static_cast<std::size_t>(word - split_points_.begin())};
+
+        const auto bit{static_cast<std::size_t>(std::countr_zero(*word))};
+
+        const auto value{static_cast<unsigned char>(words_before * 64U + bit)};
+
+        return static_cast<char>(value);
     }
 
     /**
@@ -427,7 +461,12 @@ public:
      * @param symbol The byte read.
      * @return The state the transition leads to, or std::nullopt where the table has none.
      */
-    [[nodiscard]] std::optional<std::size_t> step(std::size_t state, unsigned char symbol) const noexcept;
+    [[nodiscard]] std::optional<std::size_t> step(const std::size_t state, const unsigned char symbol) const noexcept
+    {
+        const auto to{entry(symbol, state)};
+
+        return to == no_state_ ? std::nullopt : std::optional<std::size_t>{to};
+    }
 
     /**
      * @brief Groups the byte values into the classes the tables hold one row for.
@@ -674,7 +713,10 @@ private:
      * @param state The state.
      * @return The target state, or no_state_ when there is no transition.
      */
-    [[nodiscard]] Entry_t entry(std::size_t symbol, std::size_t state) const noexcept;
+    [[nodiscard]] Entry_t entry(const std::size_t symbol, const std::size_t state) const noexcept
+    {
+        return table_[row_offsets_[symbol] + state];
+    }
 
     /**
      * @brief Returns whether some reachable state steps back into the initial state.

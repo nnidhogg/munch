@@ -112,13 +112,6 @@ bool Simulator::init_reentrant() const noexcept
     return init_reentrant_;
 }
 
-std::optional<std::size_t> Simulator::step(const std::size_t state, const unsigned char symbol) const noexcept
-{
-    const auto to{entry(symbol, state)};
-
-    return to == no_state_ ? std::nullopt : std::optional<std::size_t>{to};
-}
-
 std::vector<std::vector<unsigned char>> Simulator::symbol_classes() const
 {
     const auto states{state_count()};
@@ -370,11 +363,6 @@ std::vector<bool> Simulator::reachable_states() const
     }
 
     return reachable;
-}
-
-Simulator::Entry_t Simulator::entry(const std::size_t symbol, const std::size_t state) const noexcept
-{
-    return table_[row_offsets_[symbol] + state];
 }
 
 bool Simulator::reenters_init(const std::vector<bool>& reachable) const

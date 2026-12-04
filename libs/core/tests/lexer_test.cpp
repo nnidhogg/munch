@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <deque>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -240,6 +241,200 @@ struct Char_convertible_iterator
 static_assert(std::random_access_iterator<Char_convertible_iterator>);
 
 /**
+ * @brief What was asked of the Counting_contiguous_iterators since their counts were last set to zero.
+ */
+struct Iterator_counts
+{
+    /**
+     * @brief The elements read.
+     */
+    std::size_t reads{0};
+
+    /**
+     * @brief The addresses taken.
+     */
+    std::size_t addresses{0};
+};
+
+/**
+ * @brief A contiguous byte iterator that counts the elements read through it and the times its address is taken.
+ *
+ * Where exactly one byte certifies, the planner compares elements it reads through the iterator and takes its address
+ * for std::memchr alone, so the counts tell a comparison from a call. The operators that neither the planners nor the
+ * tests call exist for the contiguous iterator concept alone. The counts are the type's and not an iterator's, so a
+ * default-constructed iterator counts as any other does.
+ */
+struct Counting_contiguous_iterator
+{
+    /**
+     * @brief The iterator's concept.
+     */
+    using iterator_concept = std::contiguous_iterator_tag;
+
+    /**
+     * @brief The element type.
+     */
+    using value_type = char;
+
+    /**
+     * @brief The distance type.
+     */
+    using difference_type = std::ptrdiff_t;
+
+    /**
+     * @brief Reads the byte the iterator points at and counts the read.
+     * @return The byte.
+     */
+    const char& operator*() const { return (*this)[0]; }
+
+    /**
+     * @brief Returns the address the iterator points at and counts the request.
+     * @return The address.
+     */
+    const char* operator->() const
+    {
+        ++counts.addresses;
+
+        return position;
+    }
+
+    /**
+     * @brief Reads a byte at an offset from the iterator and counts the read.
+     * @param at The offset.
+     * @return The byte.
+     */
+    const char& operator[](const difference_type at) const
+    {
+        ++counts.reads;
+
+        return position[at];
+    }
+
+    /**
+     * @brief Advances by one.
+     * @return This iterator.
+     */
+    Counting_contiguous_iterator& operator++()
+    {
+        ++position;
+
+        return *this;
+    }
+
+    /**
+     * @brief Advances by one.
+     * @return The iterator before the step.
+     */
+    Counting_contiguous_iterator operator++(int) { return {.position = position++}; }
+
+    /**
+     * @brief Steps back by one.
+     * @return This iterator.
+     */
+    Counting_contiguous_iterator& operator--()
+    {
+        --position;
+
+        return *this;
+    }
+
+    /**
+     * @brief Steps back by one.
+     * @return The iterator before the step.
+     */
+    Counting_contiguous_iterator operator--(int) { return {.position = position--}; }
+
+    /**
+     * @brief Advances by a distance.
+     * @param by The distance.
+     * @return This iterator.
+     */
+    Counting_contiguous_iterator& operator+=(const difference_type by)
+    {
+        position += by;
+
+        return *this;
+    }
+
+    /**
+     * @brief Steps back by a distance.
+     * @param by The distance.
+     * @return This iterator.
+     */
+    Counting_contiguous_iterator& operator-=(const difference_type by)
+    {
+        position -= by;
+
+        return *this;
+    }
+
+    /**
+     * @brief Returns an iterator a distance further on.
+     * @param it The iterator.
+     * @param by The distance.
+     * @return The advanced iterator.
+     */
+    [[maybe_unused]] friend Counting_contiguous_iterator operator+(
+            const Counting_contiguous_iterator it, const difference_type by)
+    {
+        return {.position = it.position + by};
+    }
+
+    /**
+     * @brief Returns an iterator a distance further on.
+     * @param by The distance.
+     * @param it The iterator.
+     * @return The advanced iterator.
+     */
+    [[maybe_unused]] friend Counting_contiguous_iterator operator+(
+            const difference_type by, const Counting_contiguous_iterator it)
+    {
+        return {.position = it.position + by};
+    }
+
+    /**
+     * @brief Returns an iterator a distance back.
+     * @param it The iterator.
+     * @param by The distance.
+     * @return The iterator stepped back.
+     */
+    [[maybe_unused]] friend Counting_contiguous_iterator operator-(
+            const Counting_contiguous_iterator it, const difference_type by)
+    {
+        return {.position = it.position - by};
+    }
+
+    /**
+     * @brief Returns the distance between two iterators.
+     * @param lhs The later iterator.
+     * @param rhs The earlier iterator.
+     * @return The distance.
+     */
+    friend difference_type operator-(const Counting_contiguous_iterator lhs, const Counting_contiguous_iterator rhs)
+    {
+        return lhs.position - rhs.position;
+    }
+
+    /**
+     * @brief Orders iterators over one input by position.
+     */
+    [[maybe_unused]] friend auto operator<=>(const Counting_contiguous_iterator&, const Counting_contiguous_iterator&) =
+            default;
+
+    /**
+     * @brief The position, null where the range is empty.
+     */
+    const char* position{nullptr};
+
+    /**
+     * @brief The counts every iterator adds to, set to zero by a test before the plan it counts.
+     */
+    static inline Iterator_counts counts{};
+};
+
+static_assert(std::contiguous_iterator<Counting_contiguous_iterator>);
+
+/**
  * @brief A literal of a random token set, with the kind it is registered as and the priority it is registered at.
  */
 struct Ranked_literal
@@ -415,11 +610,13 @@ std::vector<std::size_t> reference_window_walk(
 
 /**
  * @brief Expects the window planner to plan exactly as the reference walk at every chunk count of a spread, at the
- *        default budget and at budgets on either side of it, and every walk at the default budget to make real cuts or
- *        to be one given refusal.
+ *        default budget, at every budget from zero to nine and at the unrestricted one, and every walk at the default
+ *        budget to make real cuts or to be one given refusal.
  *
  * The comparison must be over real cuts, or the equality would hold vacuously between empty plans; where the walk
- * refuses, the refusal must be the walk's own conclusion, reached through the same candidates, not a guess.
+ * refuses, the refusal must be the walk's own conclusion, reached through the same candidates, not a guess. The
+ * unrestricted budget is compared over the input's first few hundred bytes, where the reference walk, which decides
+ * every length at every start from scratch, still ends.
  * @param lexer The token set, under the reference walk's preconditions.
  * @param input The input to plan.
  * @param refusal The plan every walk must be, or std::nullopt when every walk must cut the input.
@@ -435,12 +632,20 @@ void expect_planner_equals_walk(
 
         EXPECT_EQ(planned, walk) << chunks;
 
-        for (const auto longest : {0U, 1U, 2U, 3U, 5U, 6U, 9U})
+        for (const auto longest : {0U, 1U, 2U, 3U, 5U, 6U, 7U, 8U, 9U})
         {
             const auto budgeted{lexer.chunk_boundaries_with_window_budget(input, chunks, longest)};
 
             EXPECT_EQ(budgeted, reference_window_walk(lexer, input, chunks, longest)) << chunks << ' ' << longest;
         }
+
+        const auto head{input.substr(0, 400)};
+
+        const auto unrestricted{std::numeric_limits<std::size_t>::max()};
+
+        const auto unbounded{lexer.chunk_boundaries_with_window_budget(head, chunks, unrestricted)};
+
+        EXPECT_EQ(unbounded, reference_window_walk(lexer, head, chunks, unrestricted)) << chunks;
 
         if (refusal)
         {
@@ -451,6 +656,44 @@ void expect_planner_equals_walk(
             EXPECT_GT(walk.size(), 2U) << chunks;
         }
     }
+}
+
+/**
+ * @brief Runs the byte plan's walk written plainly: from the later of each equal-division target and one past the
+ *        previous boundary, every byte in turn until one certifies, a target with none dropped and the next one tried.
+ *
+ * Lexer::chunk_boundaries() claims equality with this walk, its search and its end alike, so the equality tests hold
+ * the claim byte for byte. The walk carries none of the planner's guards, so callers must first assert that the token
+ * set certifies a byte.
+ * @param lexer The token set.
+ * @param text The input to plan.
+ * @param chunks The number of chunks aimed for, at least one.
+ * @return Offsets from 0 to the input size inclusive; adjacent pairs delimit the chunks.
+ */
+std::vector<std::size_t> reference_byte_walk(const Lexer& lexer, const std::string_view text, const std::size_t chunks)
+{
+    std::vector<std::size_t> boundaries{0};
+
+    const auto usable{std::min(chunks, text.size())};
+
+    for (std::size_t index{1}; index < usable; ++index)
+    {
+        const auto target{text.size() * index / usable};
+
+        for (auto offset{std::max(target, boundaries.back() + 1)}; offset < text.size(); ++offset)
+        {
+            if (lexer.is_split_point(text[offset]))
+            {
+                boundaries.push_back(offset);
+
+                break;
+            }
+        }
+    }
+
+    boundaries.push_back(text.size());
+
+    return boundaries;
 }
 
 /**
@@ -4914,6 +5157,583 @@ TEST_F(Lexer_test, Self_overlapping_core_planning_equals_the_walk_over_occurrenc
     expect_planner_equals_walk(lexer, input, std::nullopt);
 }
 
+TEST_F(Lexer_test, A_window_walk_goes_on_past_an_emptied_cloud_or_a_spent_budget_and_refuses_alive_at_the_end)
+{
+    enum class Token_kind : std::uint8_t
+    {
+        a,
+        aa,
+        aab,
+        bb,
+        closed
+    };
+
+    using Found_t = std::optional<std::pair<std::size_t, std::size_t>>;
+
+    const auto unrestricted{std::numeric_limits<std::size_t>::max()};
+
+    // Over {aab} the walk from the start of bba empties on bb, which proves the input malformed, so the search goes on
+    // to the next start, where ba certifies at its a; with no budget, only the emptied cloud ends the walk.
+    Builder malformed_builder{};
+
+    malformed_builder.add_token(text("aab"), Token_kind::aab, 1);
+
+    const auto malformed{malformed_builder.build()};
+
+    ASSERT_TRUE(certifies_no_byte(malformed));
+
+    const std::string bba{"bba"};
+
+    Window_planner malformed_planner{unrestricted};
+
+    EXPECT_EQ(malformed_planner.window_at(malformed.simulator(), bba.begin(), bba.size(), 0), std::nullopt);
+    EXPECT_EQ(malformed_planner.window_at(malformed.simulator(), bba.begin(), bba.size(), 1), Found_t({1, 2}));
+    EXPECT_EQ(malformed_planner.cut(malformed.simulator(), bba.begin(), bba.size(), 0), std::optional<std::size_t>{2});
+
+    // Over {a, aa, bb} the same bytes are the tokens bb and a. At a budget of two the walk from the start reads bb,
+    // certifies nothing and ends before the input does, so the search goes on to the next start and cuts at 2 again;
+    // with no budget to end it, the one walk from the start reads all three bytes and certifies bba at that anchor.
+    Builder complete_builder{};
+
+    complete_builder.add_token(text("a"), Token_kind::a, 1);
+    complete_builder.add_token(text("aa"), Token_kind::aa, 1);
+    complete_builder.add_token(text("bb"), Token_kind::bb, 1);
+
+    const auto complete{complete_builder.build()};
+
+    ASSERT_TRUE(certifies_no_byte(complete));
+
+    Window_planner two_bytes{2};
+
+    Window_planner unbounded{unrestricted};
+
+    EXPECT_EQ(two_bytes.cut(complete.simulator(), bba.begin(), bba.size(), 0), std::optional<std::size_t>{2});
+    EXPECT_EQ(unbounded.window_at(complete.simulator(), bba.begin(), bba.size(), 0), Found_t({2, 3}));
+    EXPECT_EQ(unbounded.cut(complete.simulator(), bba.begin(), bba.size(), 0), std::optional<std::size_t>{2});
+
+    // Over {aa} a run of a refuses at every length from every start: the walk from the floor reads the whole run alive
+    // and refuses, which is what trying every later start, as the reference walk does, concludes.
+    Builder run_builder{};
+
+    run_builder.add_token(text("aa"), Token_kind::aa, 1);
+
+    const auto run{run_builder.build()};
+
+    ASSERT_TRUE(certifies_no_byte(run));
+
+    const std::string even(8, 'a');
+
+    const std::vector<std::size_t> whole{0, even.size()};
+
+    EXPECT_EQ(run.chunk_boundaries_with_window_budget(even, 3, unrestricted), whole);
+    EXPECT_EQ(reference_window_walk(run, even, 3, unrestricted), whole);
+
+    // Read through a view that counts the reads at each position, the search from the floor 0 reads each byte once,
+    // where walking every later start after the refusal would read 8 + 7 + ... + 2 = 35.
+    std::vector<std::size_t> reads(even.size());
+
+    const auto counting{[&reads, &even](const char& byte) {
+        const auto position{static_cast<std::size_t>(&byte - even.data())};
+
+        ++reads[position];
+
+        return byte;
+    }};
+
+    const auto counted{even | std::views::transform(counting)};
+
+    Window_planner run_planner{unrestricted};
+
+    const std::vector<std::size_t> once(even.size(), 1);
+
+    EXPECT_EQ(run_planner.cut(run.simulator(), counted.begin(), even.size(), 0), std::nullopt);
+    EXPECT_EQ(reads, once);
+
+    // On the core path the walk that refuses alive at the end can begin past the floor. Over {b[^a]*a, a}, whose core
+    // is a, the input bba is one token, and from the floor 0 at a budget of three the first candidate start is 1, the
+    // core's occurrence at 2 plus the core and one byte less the budget; the walk from there reads ba alive to the end
+    // and certifies nothing. With no budget the walk that refuses is the one from the floor.
+    Builder core_builder{};
+
+    core_builder.add_token(concat(text("b"), kleene(any_of(Set::all() - Set{'a'})), text("a")), Token_kind::closed, 1);
+    core_builder.add_token(text("a"), Token_kind::a, 1);
+
+    const auto core{core_builder.build()};
+
+    ASSERT_EQ(core.mandatory_core(), "a");
+
+    ASSERT_TRUE(certifies_no_byte(core));
+
+    for (const auto longest : {3UZ, unrestricted})
+    {
+        Window_planner planner{longest};
+
+        EXPECT_EQ(planner.cut(core.simulator(), bba.begin(), bba.size(), 0), std::nullopt) << longest;
+    }
+}
+
+TEST_F(Lexer_test, A_planner_walks_a_refused_spelling_once_and_answers_where_it_recurs_without_reading_the_walk)
+{
+    enum class Token_kind : std::uint8_t
+    {
+        run
+    };
+
+    // Over the sole token of 256 a no window of up to four bytes certifies, so on a run of a every start refuses the
+    // spelling aaaa. The walk lent to the planner shows which starts are walked: the walk from 1 empties on aaab, and
+    // every later start whose spelling was refused before leaves it empty, where walking it would read the token's 257
+    // states again; the spelling aaa at the input's end is new and walked.
+    Builder builder{};
+
+    builder.add_token(text(std::string(256, 'a')), Token_kind::run, 1);
+
+    const auto lexer{builder.build()};
+
+    ASSERT_TRUE(certifies_no_byte(lexer));
+
+    const auto input{"aaaab" + std::string(4096, 'a')};
+
+    Window_planner planner{};
+
+    std::optional<dfa::Window_walk> cloud{};
+
+    EXPECT_EQ(planner.window_at(lexer.simulator(), cloud, input.begin(), input.size(), 0), std::nullopt);
+    EXPECT_TRUE(cloud->alive());
+    EXPECT_EQ(planner.window_at(lexer.simulator(), cloud, input.begin(), input.size(), 1), std::nullopt);
+    EXPECT_FALSE(cloud->alive());
+
+    const auto last{input.size() - Window_planner::longest_window};
+
+    std::size_t walked{0};
+
+    for (auto at{5UZ}; at <= last; ++at)
+    {
+        EXPECT_EQ(planner.window_at(lexer.simulator(), cloud, input.begin(), input.size(), at), std::nullopt) << at;
+
+        if (cloud->alive())
+        {
+            ++walked;
+        }
+    }
+
+    EXPECT_EQ(walked, 0U);
+
+    EXPECT_EQ(planner.window_at(lexer.simulator(), cloud, input.begin(), input.size(), last + 1), std::nullopt);
+    EXPECT_TRUE(cloud->alive());
+
+    // A refusal whose cloud emptied before the budget was spent answers too. On baabaaaabaaa the walk from 0 empties on
+    // its b and the walk from 4 reads aaaa alive; the start 8, whose spelling baaa begins with the remembered b, leaves
+    // that walk alive, where walking it would empty it on the b.
+    const std::string broken{"baabaaaabaaa"};
+
+    Window_planner broken_planner{};
+
+    EXPECT_EQ(broken_planner.window_at(lexer.simulator(), cloud, broken.begin(), broken.size(), 0), std::nullopt);
+    EXPECT_FALSE(cloud->alive());
+    EXPECT_EQ(broken_planner.window_at(lexer.simulator(), cloud, broken.begin(), broken.size(), 4), std::nullopt);
+    EXPECT_TRUE(cloud->alive());
+    EXPECT_EQ(broken_planner.window_at(lexer.simulator(), cloud, broken.begin(), broken.size(), 8), std::nullopt);
+    EXPECT_TRUE(cloud->alive());
+}
+
+TEST_F(Lexer_test, A_planner_walks_a_certified_spelling_once_and_answers_every_later_target_without_reading_the_walk)
+{
+    enum class Token_kind : std::uint8_t
+    {
+        aab,
+        run
+    };
+
+    // Over {aab, x^256} no byte certifies and no core is proved, and on a run of aab the window aa certifies at its
+    // first byte, so every target at a multiple of three cuts there. The planner walks aa at the first target and
+    // remembers the window, and every later target, the last included, where fewer than four bytes remain, begins with
+    // aa and is answered from the memo, at the default budget and at the unrestricted one, which exceeds the bytes left
+    // at every target: the walk lent to the plan, reset before each target, certifies something after a target only
+    // where the planner read it.
+    Builder builder{};
+
+    builder.add_token(text("aab"), Token_kind::aab, 1);
+    builder.add_token(text(std::string(256, 'x')), Token_kind::run, 1);
+
+    const auto lexer{builder.build()};
+
+    ASSERT_TRUE(certifies_no_byte(lexer));
+
+    ASSERT_TRUE(lexer.mandatory_core().empty());
+
+    std::string input{};
+
+    std::vector<std::size_t> every_copy{};
+
+    for (int copy{0}; copy < 64; ++copy)
+    {
+        every_copy.push_back(input.size());
+
+        input += "aab";
+    }
+
+    every_copy.push_back(input.size());
+
+    EXPECT_EQ(lexer.chunk_boundaries_with_windows(input, 64), every_copy);
+
+    for (const auto budget : {Window_planner::longest_window, std::numeric_limits<std::size_t>::max()})
+    {
+        Window_planner planner{budget};
+
+        std::optional<dfa::Window_walk> cloud{std::in_place, lexer.simulator()};
+
+        std::size_t walked{0};
+
+        for (std::size_t floor{0}; floor < input.size(); floor += 3)
+        {
+            cloud->reset();
+
+            EXPECT_EQ(
+                    planner.cut(lexer.simulator(), cloud, input.begin(), input.size(), floor),
+                    std::optional<std::size_t>{floor})
+                    << budget << ' ' << floor;
+
+            if (cloud->certified())
+            {
+                ++walked;
+            }
+        }
+
+        EXPECT_EQ(walked, 1U) << budget;
+    }
+
+    // A remembered window answers with its own length and builds no walk: on aabaab the window aa remembered from 0
+    // answers the start 3, where three bytes remain, as the window of two bytes at its first, and the walk a caller
+    // holds none of stays unbuilt.
+    using Found_t = std::optional<std::pair<std::size_t, std::size_t>>;
+
+    const std::string twice{"aabaab"};
+
+    Window_planner seeded{};
+
+    std::optional<dfa::Window_walk> first{};
+
+    EXPECT_EQ(seeded.window_at(lexer.simulator(), first, twice.begin(), twice.size(), 0), Found_t({0, 2}));
+
+    std::optional<dfa::Window_walk> unbuilt{};
+
+    EXPECT_EQ(seeded.window_at(lexer.simulator(), unbuilt, twice.begin(), twice.size(), 3), Found_t({0, 2}));
+    EXPECT_FALSE(unbuilt.has_value());
+}
+
+TEST_F(Lexer_test, A_planner_remembers_walks_near_the_end_while_their_bytes_fit_the_input_and_walks_the_rest_again)
+{
+    enum class Token_kind : std::uint8_t
+    {
+        aa
+    };
+
+    // Over the sole token aa at the unrestricted budget every walk on aaaab has fewer bytes before it than the budget,
+    // and each refuses, its cloud emptying on the b. The walk from 0 reads all five bytes and is remembered, its
+    // spelling filling the input's five bytes, so the second question at 0 is answered without a walk; the walk from 1
+    // reads aaab, which no longer fits, so it is walked at both questions. A fresh planner asked at 4 and 3 remembers b
+    // and ab, three bytes in all, so the three of aab no longer fit and the walk from 2 is walked at both questions. A
+    // caller holding no walk shows which: the planner builds one only where it walks.
+    Builder builder{};
+
+    builder.add_token(text("aa"), Token_kind::aa, 1);
+
+    const auto lexer{builder.build()};
+
+    const std::string input{"aaaab"};
+
+    const auto walks{[&lexer, &input](Window_planner& planner, const std::size_t at) {
+        std::optional<dfa::Window_walk> cloud{};
+
+        EXPECT_EQ(planner.window_at(lexer.simulator(), cloud, input.begin(), input.size(), at), std::nullopt);
+
+        return cloud.has_value();
+    }};
+
+    Window_planner planner{std::numeric_limits<std::size_t>::max()};
+
+    EXPECT_TRUE(walks(planner, 0));
+    EXPECT_FALSE(walks(planner, 0));
+    EXPECT_TRUE(walks(planner, 1));
+    EXPECT_TRUE(walks(planner, 1));
+
+    Window_planner from_the_end{std::numeric_limits<std::size_t>::max()};
+
+    EXPECT_TRUE(walks(from_the_end, 4));
+    EXPECT_TRUE(walks(from_the_end, 3));
+    EXPECT_FALSE(walks(from_the_end, 4));
+    EXPECT_FALSE(walks(from_the_end, 3));
+    EXPECT_TRUE(walks(from_the_end, 2));
+    EXPECT_TRUE(walks(from_the_end, 2));
+}
+
+TEST_F(Lexer_test, A_remembered_refusal_whose_cloud_emptied_does_not_end_a_search_at_the_input_end)
+{
+    enum class Token_kind : std::uint8_t
+    {
+        a,
+        aab,
+        bba
+    };
+
+    // Over {aab} at a budget of three the walk from the start of bbabba empties on bb, which the planner remembers. The
+    // search from 3 begins with bb where the input's end is three bytes away, and a cloud that emptied proves nothing
+    // about later starts, so the search goes on to 4, where ba certifies at its a.
+    Builder sole_builder{};
+
+    sole_builder.add_token(text("aab"), Token_kind::aab, 1);
+
+    const auto sole{sole_builder.build()};
+
+    ASSERT_TRUE(certifies_no_byte(sole));
+
+    const std::string bbabba{"bbabba"};
+
+    Window_planner planner{3};
+
+    EXPECT_EQ(planner.window_at(sole.simulator(), bbabba.begin(), bbabba.size(), 0), std::nullopt);
+    EXPECT_EQ(planner.cut(sole.simulator(), bbabba.begin(), bbabba.size(), 3), std::optional<std::size_t>{5});
+
+    // Over {a, bba} the plan of aaaxaaxaa in three chunks remembers the x that empties the walk from 3, the first
+    // target, and the second target's start 6 begins with it, three bytes before the input's end; the search goes on to
+    // 7, where aa certifies at its second byte, as the reference walk finds.
+    Builder pair_builder{};
+
+    pair_builder.add_token(text("a"), Token_kind::a, 1);
+    pair_builder.add_token(text("bba"), Token_kind::bba, 1);
+
+    const auto pair{pair_builder.build()};
+
+    ASSERT_TRUE(certifies_no_byte(pair));
+
+    const std::string input{"aaaxaaxaa"};
+
+    const std::vector<std::size_t> plan{0, 5, 8, 9};
+
+    EXPECT_EQ(pair.chunk_boundaries_with_windows(input, 3), plan);
+    EXPECT_EQ(reference_window_walk(pair, input, 3), plan);
+}
+
+TEST_F(Lexer_test, A_planner_compares_a_remembered_spelling_with_the_input_through_its_zero_bytes)
+{
+    enum class Token_kind : std::uint8_t
+    {
+        zero,
+        zeros_b
+    };
+
+    // Over {00, 00 00 62} at a budget of three the plan of 00 00 00 62 in three chunks cuts at 1, where the
+    // window 00 00 62 certifies at its start, and the planner remembers that walk. The spelling at the second target,
+    // 00 62, agrees with it in its first byte alone, a zero, so it is walked and finds no cut inside the token the
+    // serial scan reads from 1.
+    Builder builder{};
+
+    builder.add_token(text(std::string{"\0", 1}), Token_kind::zero, 1);
+    builder.add_token(text(std::string{"\0\0b", 3}), Token_kind::zeros_b, 1);
+
+    const auto lexer{builder.build()};
+
+    ASSERT_TRUE(certifies_no_byte(lexer));
+
+    const std::string input{"\0\0\0b", 4};
+
+    const std::vector<std::size_t> plan{0, 1, 4};
+
+    EXPECT_EQ(lexer.chunk_boundaries_with_window_budget(input, 3, 3), plan);
+    EXPECT_EQ(reference_window_walk(lexer, input, 3, 3), plan);
+}
+
+TEST_F(Lexer_test, A_planner_compares_a_remembered_spelling_with_the_input_as_unsigned_bytes)
+{
+    enum class Token_kind : std::uint8_t
+    {
+        aab
+    };
+
+    // Over {aab} at a budget of two the walks from 0 and 1 of x F0 x each empty their cloud on their first byte with
+    // the whole budget before them, so the planner remembers x and F0. The memo orders them as std::string does, by
+    // unsigned bytes, with x first, and the lookup compares the same way, so the second question at 1 finds F0 and
+    // builds no walk.
+    Builder builder{};
+
+    builder.add_token(text("aab"), Token_kind::aab, 1);
+
+    const auto lexer{builder.build()};
+
+    const std::string input{"x\xF0x"};
+
+    const auto walks{[&lexer, &input](Window_planner& planner, const std::size_t at) {
+        std::optional<dfa::Window_walk> cloud{};
+
+        EXPECT_EQ(planner.window_at(lexer.simulator(), cloud, input.begin(), input.size(), at), std::nullopt);
+
+        return cloud.has_value();
+    }};
+
+    Window_planner planner{2};
+
+    EXPECT_TRUE(walks(planner, 0));
+    EXPECT_TRUE(walks(planner, 1));
+    EXPECT_FALSE(walks(planner, 1));
+}
+
+TEST_F(Lexer_test, On_malformed_input_the_first_certificate_can_cut_past_the_least_anchor)
+{
+    enum class Token_kind : std::uint8_t
+    {
+        aab,
+        bab
+    };
+
+    // Over {aab, bab} the input abab is not completely tokenizable. From the floor 0 the walk order meets aba at 0
+    // first, certified at its last a, and cuts at 2, while bab at 1, certified at its own start, anchors 1. The first
+    // certificate is the least anchor wherever the cloud from the floor to the input's end is nonempty, every
+    // completely tokenizable input among them; the cloud of abab is empty, since abab is refused while bab certifies.
+    Builder builder{};
+
+    builder.add_token(text("aab"), Token_kind::aab, 1);
+    builder.add_token(text("bab"), Token_kind::bab, 1);
+
+    const auto lexer{builder.build()};
+
+    ASSERT_TRUE(certifies_no_byte(lexer));
+
+    EXPECT_EQ(lexer.is_split_window("aba"), std::optional<std::size_t>{2});
+    EXPECT_EQ(lexer.is_split_window("bab"), std::optional<std::size_t>{0});
+    EXPECT_EQ(lexer.is_split_window("abab"), std::nullopt);
+
+    const std::string input{"abab"};
+
+    const std::vector<std::optional<std::size_t>> expected{2, 1, std::nullopt, std::nullopt};
+
+    for (const auto longest : {3UZ, 4UZ, std::numeric_limits<std::size_t>::max()})
+    {
+        Window_planner planner{longest};
+
+        for (std::size_t floor{0}; floor < input.size(); ++floor)
+        {
+            EXPECT_EQ(planner.cut(lexer.simulator(), input.begin(), input.size(), floor), expected[floor])
+                    << longest << ' ' << floor;
+        }
+    }
+}
+
+TEST_F(Lexer_test, Cuts_reach_the_gap_bound_of_s_plus_w_minus_two_at_their_budget_and_unrestricted)
+{
+    enum class Token_kind : std::uint8_t
+    {
+        a,
+        ab,
+        ba,
+        bba
+    };
+
+    const auto windows{words("ab", 3)};
+
+    const auto certified_through{[&](const Lexer& lexer, const std::size_t longest) {
+        std::vector<dfa::Certified_pair> certified{};
+
+        for (const auto& window : windows)
+        {
+            if (window.size() < Window_planner::shortest_window || window.size() > longest)
+            {
+                continue;
+            }
+
+            if (const auto origin{lexer.is_split_window(window)})
+            {
+                certified.push_back({.window = window, .origin = *origin});
+            }
+        }
+
+        return certified;
+    }};
+
+    const auto unrestricted{std::numeric_limits<std::size_t>::max()};
+
+    // Over {a, ba, bba} the certified windows of two bytes over a and b are aa and ab at 1 and bb at 0, of span 2, so a
+    // cut lies at most S + w - 2 = 2 bytes past its floor; on baa, the tokens ba and a, the floor 0 reaches the bound,
+    // aa at 1 being the only window there.
+    Builder pairs_builder{};
+
+    pairs_builder.add_token(text("a"), Token_kind::a, 1);
+    pairs_builder.add_token(text("ba"), Token_kind::ba, 1);
+    pairs_builder.add_token(text("bba"), Token_kind::bba, 1);
+
+    const auto pairs{pairs_builder.build()};
+
+    ASSERT_TRUE(certifies_no_byte(pairs));
+
+    EXPECT_EQ(pairs.anchor_free_span(certified_through(pairs, 2)), 2U);
+
+    const std::string baa{"baa"};
+
+    // Over {a, ab, bba} the windows of up to three bytes have span 2, and on ababa, the tokens ab, ab and a, the floor
+    // 1 cuts at 4 = 1 + 2 + 3 - 2.
+    Builder triples_builder{};
+
+    triples_builder.add_token(text("a"), Token_kind::a, 1);
+    triples_builder.add_token(text("ab"), Token_kind::ab, 1);
+    triples_builder.add_token(text("bba"), Token_kind::bba, 1);
+
+    const auto triples{triples_builder.build()};
+
+    ASSERT_TRUE(certifies_no_byte(triples));
+
+    EXPECT_EQ(triples.anchor_free_span(certified_through(triples, 3)), 2U);
+
+    const std::string ababa{"ababa"};
+
+    // The unrestricted budget cuts at the same places, the bound holding there for every such inventory at once.
+    for (const auto& [pair_budget, triple_budget] : {std::pair{2UZ, 3UZ}, std::pair{unrestricted, unrestricted}})
+    {
+        Window_planner pair_planner{pair_budget};
+
+        Window_planner triple_planner{triple_budget};
+
+        EXPECT_EQ(pair_planner.cut(pairs.simulator(), baa.begin(), baa.size(), 0), std::optional<std::size_t>{2});
+        EXPECT_EQ(
+                triple_planner.cut(triples.simulator(), ababa.begin(), ababa.size(), 1), std::optional<std::size_t>{4});
+    }
+}
+
+TEST_F(Lexer_test, The_unrestricted_budget_passes_over_only_anchors_whose_windows_begin_before_the_floor)
+{
+    enum class Token_kind : std::uint8_t
+    {
+        aa,
+        ab,
+        b
+    };
+
+    // Over {aa, ab, b}, on b a^9 b a^9 b a^9 b, every odd position is an anchor, yet the parity of a run of a is known
+    // only from the b before it, so a window certifying a position inside a run begins at or before that b. From a
+    // floor inside a run every such window begins before the floor, and the cut waits for the next b: at six chunks the
+    // plan is the same at a budget of four and with no budget at all.
+    Builder builder{};
+
+    builder.add_token(text("aa"), Token_kind::aa, 1);
+    builder.add_token(text("ab"), Token_kind::ab, 1);
+    builder.add_token(text("b"), Token_kind::b, 1);
+
+    const auto lexer{builder.build()};
+
+    ASSERT_TRUE(certifies_no_byte(lexer));
+
+    std::string input{"b"};
+
+    for (int block{0}; block < 3; ++block)
+    {
+        input += std::string(9, 'a') + "b";
+    }
+
+    const std::vector<std::size_t> plan{0, 11, 21, input.size()};
+
+    EXPECT_EQ(lexer.chunk_boundaries_with_window_budget(input, 6, 4), plan);
+    EXPECT_EQ(lexer.chunk_boundaries_with_window_budget(input, 6, std::numeric_limits<std::size_t>::max()), plan);
+    EXPECT_EQ(reference_window_walk(lexer, input, 6, std::numeric_limits<std::size_t>::max()), plan);
+}
+
 TEST_F(Lexer_test, Long_runs_tokenize_identically_to_the_per_token_scan)
 {
     enum class Token_kind : std::uint8_t
@@ -5927,6 +6747,255 @@ TEST_F(Lexer_test, Chunk_boundaries_divide_the_input_exactly)
             EXPECT_EQ(lexer.chunk_boundaries(input, chunks), expected) << "size " << size << ", chunks " << chunks;
         }
     }
+}
+
+TEST_F(Lexer_test, Chunk_boundaries_equal_the_byte_walk_for_one_to_four_certified_bytes_over_every_container)
+{
+    // A run of every byte but the separators, and each separator a token of its own, certifies the separators alone.
+    // One certified byte is searched for with std::memchr over contiguous one-byte elements and every other plan walks
+    // byte by byte, so random inputs at three densities through five containers hold both searches to the plain walk.
+    const std::vector<std::string> separator_sets{"\n", "\xF0", std::string(1, '\0'), "\n;", "\n;\xF0", "\n;\xF0,"};
+
+    const std::string_view others{"xyz\x80"};
+
+    std::mt19937 sequence{0x3B0U};
+
+    const auto draw{[&](const std::size_t below) {
+        std::uniform_int_distribution<std::size_t> distribution{0, below - 1};
+
+        return distribution(sequence);
+    }};
+
+    for (const auto& separators : separator_sets)
+    {
+        Set separator_bytes{};
+
+        for (const auto separator : separators)
+        {
+            separator_bytes += separator;
+        }
+
+        Builder builder{};
+
+        builder.add_token(plus(any_of(Set::all() - separator_bytes)), 0U, 2);
+
+        for (const auto separator : separators)
+        {
+            builder.add_token(text(std::string(1, separator)), 1U, 1);
+        }
+
+        const auto lexer{builder.build()};
+
+        const auto expected_sole{separators.size() == 1 ? std::optional{separators.front()} : std::nullopt};
+
+        ASSERT_EQ(lexer.simulator().sole_split_point(), expected_sole);
+
+        for (const auto separator : separators)
+        {
+            ASSERT_TRUE(lexer.is_split_point(separator));
+        }
+
+        const auto input_of{[&](const std::size_t period, const std::size_t size) {
+            std::string input{};
+
+            for (std::size_t offset{0}; offset < size; ++offset)
+            {
+                const auto separated{period != 0 && draw(period) == 0};
+
+                input += separated ? separators[draw(separators.size())] : others[draw(others.size())];
+            }
+
+            return input;
+        }};
+
+        // A separator on about every other byte, on about one byte in forty, and on none.
+        for (const std::size_t period : {2U, 40U, 0U})
+        {
+            for (const std::size_t size : {1U, 2U, 17U, 300U, 4096U})
+            {
+                const auto input{input_of(period, size)};
+
+                std::vector<std::byte> bytes{};
+
+                const auto as_byte{[](const char symbol) { return static_cast<std::byte>(symbol); }};
+
+                std::ranges::transform(input, std::back_inserter(bytes), as_byte);
+
+                const std::vector<unsigned char> unsigned_bytes{input.begin(), input.end()};
+
+                const std::deque<char> queued{input.begin(), input.end()};
+
+                const std::vector<int> wide{input.begin(), input.end()};
+
+                for (const auto chunks : {2U, 3U, 5U, 8U, 13U})
+                {
+                    const auto walk{reference_byte_walk(lexer, input, chunks)};
+
+                    const auto context{std::format(
+                            "{} separators, period {}, size {}, {} chunks", separators.size(), period, size, chunks)};
+
+                    EXPECT_EQ(lexer.chunk_boundaries(input, chunks), walk) << context;
+                    EXPECT_EQ(lexer.chunk_boundaries(bytes, chunks), walk) << context;
+                    EXPECT_EQ(lexer.chunk_boundaries(unsigned_bytes, chunks), walk) << context;
+                    EXPECT_EQ(lexer.chunk_boundaries(queued, chunks), walk) << context;
+                    EXPECT_EQ(lexer.chunk_boundaries(wide, chunks), walk) << context;
+                }
+            }
+        }
+    }
+
+    // An element wider than a byte reads as its low byte, the byte domain's modulo-256 reading: over the sole token ;
+    // each element 0x13B certifies.
+    Builder semicolon_builder{};
+
+    semicolon_builder.add_token(text(";"), 1U, 1);
+
+    const auto semicolon{semicolon_builder.build()};
+
+    const std::vector<int> above_a_byte{'x', 0x13B, 0x13B};
+
+    EXPECT_EQ(semicolon.chunk_boundaries(above_a_byte, 3), (std::vector<std::size_t>{0, 1, 2, 3}));
+}
+
+TEST_F(Lexer_test, Chunk_boundaries_cut_at_J_as_at_the_newline_whose_bit_it_has_in_another_word_of_the_certificate)
+{
+    // The certificate holds a bit for each byte in four words of 64, and the newline, 0A, and J, 4A, stand at one place
+    // of two words. Where both certify there is no sole certified byte, and a plan in three chunks cuts at either.
+    Builder builder{};
+
+    builder.add_token(plus(any_of(Set::all() - Set{'\n', 'J'})), 0U, 2);
+    builder.add_token(text("\n"), 1U, 1);
+    builder.add_token(text("J"), 1U, 1);
+
+    const auto lexer{builder.build()};
+
+    EXPECT_EQ(lexer.simulator().sole_split_point(), std::nullopt);
+
+    for (const std::string input : {"xJx", "x\nx"})
+    {
+        EXPECT_EQ(lexer.chunk_boundaries(input, 3), (std::vector<std::size_t>{0, 1, 3})) << input;
+    }
+}
+
+TEST_F(Lexer_test, Chunk_boundaries_end_the_plan_at_the_first_target_whose_search_finds_no_cut)
+{
+    enum class Token_kind : std::uint8_t
+    {
+        run,
+        semicolon
+    };
+
+    // Over {x+, ;} the plan of eight x in four chunks searches from the target 2 to the input's end and finds no cut,
+    // so it ends there: the targets 4 and 6 would search a suffix of those bytes. Read through a view that counts the
+    // reads at each position, which walks byte by byte since it is not contiguous, the plan reads each byte from 2
+    // once.
+    Builder builder{};
+
+    builder.add_token(plus(text("x")), Token_kind::run, 1);
+    builder.add_token(text(";"), Token_kind::semicolon, 1);
+
+    const auto lexer{builder.build()};
+
+    ASSERT_TRUE(lexer.is_split_point(';'));
+
+    const std::string input(8, 'x');
+
+    std::vector<std::size_t> reads(input.size());
+
+    const auto counting{[&reads, &input](const char& byte) {
+        const auto position{static_cast<std::size_t>(&byte - input.data())};
+
+        ++reads[position];
+
+        return byte;
+    }};
+
+    const auto counted{input | std::views::transform(counting)};
+
+    EXPECT_EQ(lexer.chunk_boundaries(counted.begin(), counted.end(), 4), (std::vector<std::size_t>{0, 8}));
+    EXPECT_EQ(reads, (std::vector<std::size_t>{0, 0, 1, 1, 1, 1, 1, 1}));
+}
+
+TEST_F(Lexer_test, Chunk_boundaries_over_an_empty_range_read_no_element_and_take_no_address)
+{
+    // Over one certified byte and contiguous one-byte elements the plan takes an iterator's address for std::memchr
+    // alone, so the empty range, whose iterators need not point anywhere, plans as the one empty chunk without taking
+    // any.
+    Builder builder{};
+
+    builder.add_token(plus(any_of(Set::all() - Set{'\n'})), 0U, 2);
+    builder.add_token(text("\n"), 1U, 1);
+
+    const auto lexer{builder.build()};
+
+    ASSERT_EQ(lexer.simulator().sole_split_point(), std::optional{'\n'});
+
+    Counting_contiguous_iterator::counts = {};
+
+    const Counting_contiguous_iterator nowhere{};
+
+    EXPECT_EQ(lexer.chunk_boundaries(nowhere, nowhere, 2), (std::vector<std::size_t>{0, 0}));
+
+    const auto [reads, addresses]{Counting_contiguous_iterator::counts};
+
+    EXPECT_EQ(reads, 0U);
+    EXPECT_EQ(addresses, 0U);
+}
+
+TEST_F(Lexer_test, Chunk_boundaries_compare_eight_elements_past_a_target_and_find_a_later_certified_byte_with_one_call)
+{
+    // Over 21 bytes in two chunks the target is 10, so a search compares the elements 11 to 18 and, when none is the
+    // newline, hands std::memchr the ones from 19. Each plan reads the target and those eight through the iterator; a
+    // newline at 18 is the last found by comparison, one at 19 is the first element handed over, and one at 20 the
+    // last.
+    Builder builder{};
+
+    builder.add_token(plus(any_of(Set::all() - Set{'\n'})), 0U, 2);
+    builder.add_token(text("\n"), 1U, 1);
+
+    const auto lexer{builder.build()};
+
+    ASSERT_EQ(lexer.simulator().sole_split_point(), std::optional{'\n'});
+
+    constexpr std::size_t size{21};
+
+    for (const auto& [newline, calls] : {std::pair{18U, 0U}, std::pair{19U, 1U}, std::pair{20U, 1U}})
+    {
+        std::string input(size, 'x');
+
+        input[newline] = '\n';
+
+        Counting_contiguous_iterator::counts = {};
+
+        const Counting_contiguous_iterator begin{.position = input.data()};
+
+        const auto end{begin + std::ssize(input)};
+
+        EXPECT_EQ(lexer.chunk_boundaries(begin, end, 2), (std::vector<std::size_t>{0, newline, size}));
+
+        const auto [reads, addresses]{Counting_contiguous_iterator::counts};
+
+        EXPECT_EQ(reads, 9U) << "newline at " << newline;
+        EXPECT_EQ(addresses, calls) << "newline at " << newline;
+    }
+}
+
+TEST_F(Lexer_test, Chunk_boundaries_find_a_certified_byte_past_a_zero_byte)
+{
+    // Ten x, a zero byte and a newline in twelve chunks: from the target 1 the search compares the elements 2 to 9 and
+    // hands std::memchr the zero byte and the newline after it, which a search ending at a zero byte would not reach.
+    Builder builder{};
+
+    builder.add_token(plus(any_of(Set::all() - Set{'\n'})), 0U, 2);
+    builder.add_token(text("\n"), 1U, 1);
+
+    const auto lexer{builder.build()};
+
+    ASSERT_EQ(lexer.simulator().sole_split_point(), std::optional{'\n'});
+
+    const auto input{std::string(10, 'x') + '\0' + '\n'};
+
+    EXPECT_EQ(lexer.chunk_boundaries(input, 12), (std::vector<std::size_t>{0, 11, 12}));
 }
 
 TEST_F(Lexer_test, Parallel_tokenization_propagates_a_throwing_sink)

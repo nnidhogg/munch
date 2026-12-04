@@ -5,8 +5,10 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <exception>
 #include <iterator>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <ranges>
@@ -416,13 +418,17 @@ public:
      *
      * Each interior boundary is the first certified split point at or after the later of its equal-division target and
      * one past the previous boundary, so every chunk starts at a symbol that can only begin a token; for completely
-     * tokenizable input, concatenating the chunk-local streams reproduces the whole-input token stream. The byte
-     * certificate is a property of single transitions rather than of whole inputs, which is what upholds
-     * tokenize_all_parallel()'s serial-prefix guarantee on malformed input; past the serial failure offset that prefix
-     * relation is all the certificate promises. When the token set certifies no usable points, the result is one chunk
-     * spanning the whole input, so parallel scanning degenerates to the serial scan rather than splitting unsafely; on
-     * such token sets chunk_boundaries_with_windows() can recover cuts, at the price of a guarantee conditional on the
-     * input being completely tokenizable.
+     * tokenizable input, concatenating the chunk-local streams reproduces the whole-input token stream. A target whose
+     * search reaches the end of the input ends the plan, since every later target's search would scan a suffix of the
+     * one that found nothing. Each search tests is_split_point() at every byte, except where exactly one byte certifies
+     * and the input is contiguous nonvolatile one-byte elements, where a certified byte at a target past the previous
+     * boundary, or among the eight elements after the later of the target and the previous boundary, is found by
+     * comparison and any other by std::memchr. The byte certificate is a property of single transitions rather than of
+     * whole inputs, which is what upholds tokenize_all_parallel()'s serial-prefix guarantee on malformed input; past
+     * the serial failure offset that prefix relation is all the certificate promises. When the token set certifies no
+     * usable points, the result is one chunk spanning the whole input, so parallel scanning degenerates to the serial
+     * scan rather than splitting unsafely; on such token sets chunk_boundaries_with_windows() can recover cuts, at the
+     * price of a guarantee conditional on the input being completely tokenizable.
      * @tparam Iterator Random access iterator type.
      * @param begin Iterator to the beginning of the input.
      * @param end Iterator to the end of the input.
@@ -442,6 +448,16 @@ public:
         if (!simulator_.has_split_points())
         {
             return {0, size};
+        }
+
+        using Element_t = std::remove_reference_t<std::iter_reference_t<Iterator>>;
+
+        if constexpr (std::contiguous_iterator<Iterator> && sizeof(Element_t) == 1 && !std::is_volatile_v<Element_t>)
+        {
+            if (const auto sole{simulator_.sole_split_point()})
+            {
+                return sole_byte_boundaries(begin, size, chunks, *sole);
+            }
         }
 
         std::vector<std::size_t> boundaries{0};
@@ -472,10 +488,12 @@ public:
                 ++offset;
             }
 
-            if (offset < size)
+            if (offset == size)
             {
-                boundaries.push_back(offset);
+                break;
             }
+
+            boundaries.push_back(offset);
         }
 
         boundaries.push_back(size);
@@ -502,10 +520,14 @@ public:
      *
      * From the later of each equal-division target and one past the previous boundary the input is walked for the first
      * occurrence of a window of two to four bytes that is_split_window() certifies, and the cut is placed at the
-     * occurrence plus the reported origin. Each window decision is memoized per distinct byte string, so those
-     * decisions, the costly part, are bounded by the distinct windows tried, while the positional walk and its memo
-     * lookups scale with the positions examined. When neither certificate offers cuts, the single whole-input chunk
-     * results.
+     * occurrence plus the reported origin. A target with no such occurrence ends the plan, since every later target's
+     * walk would begin in the suffix that holds none. Each start tried is decided by one dfa::Window_walk read after
+     * each of its bytes, the lengths ascending until the first certifies, one walk kept across the targets, and what
+     * each walk found is remembered by the bytes it read, every walk that had all four bytes before it and, while those
+     * come to at most the input's bytes, a walk nearer the input's end that certified or whose cloud emptied, so a
+     * start whose bytes begin with a remembered spelling costs a lookup, and any other the walk's construction or
+     * reset, linear in the states, and at most four steps, each linear in one more than the live states. When neither
+     * certificate offers cuts, the single whole-input chunk results.
      *
      * The window guarantee is conditional where the byte certificate's is not: a certified window pins the covering
      * token's origin at occurrences in completely tokenizable input, a property of the whole input rather than of
@@ -545,16 +567,31 @@ public:
      * @brief Computes chunk_boundaries_with_windows(begin, end, chunks) with windows of two to a given number of bytes,
      *        the window budget, in place of two to four.
      *
-     * A budget above four finds windows that four bytes miss, at the cost of one certification per new distinct
-     * spelling, and one under two tries no window, which leaves the single whole-input chunk where no byte certifies.
+     * A budget above four finds windows that four bytes miss, each start's walk reading up to the budget's bytes, and
+     * one under two tries no window, which leaves the single whole-input chunk where no byte certifies. The budget
+     * std::numeric_limits<std::size_t>::max() is the unrestricted one, and the walk keeps it affordable: a walk that
+     * reads to the input's end with its cloud alive and nothing certified proves that no later start certifies either,
+     * so at a budget of at least the bytes from a target's floor to the input's end, on an input whose cloud from the
+     * floor stays nonempty, as every completely tokenizable input's does, the target costs at most one walk, from the
+     * floor to the least end of a certified window of two bytes or more beginning at or after it, or, where there is
+     * none, at most one walk to the input's end, from the floor itself unless a core filters the walk.
      *
      * The budget a token set needs is anchor_free_span()'s question. Over an inventory of windows of two to the
      * budget's bytes that is_split_window() certifies, each at the origin it reports, the span is the longest run of
      * positions a completely tokenizable input can carry with no anchor of the inventory, so when it is bounded every
      * longer run of such an input holds one. When no byte certifies, every inventory window is eligible, within the
-     * window budget, but at each target this walk tries the starts at or beyond its floor and stops at the first
-     * certificate, so a plan can pass over anchors. The smallest budget for which such an inventory's span is bounded,
-     * when there is one, is the width that closes the token set's longest gap.
+     * window budget, and at each target this walk tries the starts at or beyond its floor and stops at the first
+     * certificate. If the input is also completely tokenizable, that certificate's cut is the least anchor of the
+     * input's certified windows of two to the budget's bytes that begin at or after the floor, so a plan can pass over
+     * an anchor at or after a target's floor, but only when every window within the budget that certifies it begins
+     * before the floor, or when only windows wider than the budget certify it. When no byte certifies and the input is
+     * completely tokenizable, over an inventory of certified windows of two to w bytes, w within the budget, whose span
+     * S is bounded, every cut lies at most S + w - 2 bytes past its floor, and every target whose floor lies at least
+     * S + w - 1 bytes before the input's end gets a cut. At the unrestricted budget every such inventory is within the
+     * budget, so both hold for all of them at once, and no anchor is passed over for the budget: a plan passes over one
+     * only when every window that certifies it begins before the floor. On malformed input the first certificate's cut
+     * need not be the least anchor. The smallest budget for which such an inventory's span is bounded, when there is
+     * one, is the width that closes the token set's longest gap.
      * @tparam Iterator Random access iterator type.
      * @param begin Iterator to the beginning of the input.
      * @param end Iterator to the end of the input.
@@ -581,16 +618,23 @@ public:
 
         Window_planner planner{longest};
 
+        // Built by the planner at the first start it walks, then kept across the targets.
+        std::optional<dfa::Window_walk> cloud{};
+
         for (std::size_t index{1}; index < usable; ++index)
         {
             const auto target{targets.next()};
 
             const auto floor{std::max(target, boundaries.back() + 1)};
 
-            if (const auto cut{planner.cut(simulator_, begin, size, floor)})
+            const auto cut{planner.cut(simulator_, cloud, begin, size, floor)};
+
+            if (!cut)
             {
-                boundaries.push_back(*cut);
+                break;
             }
+
+            boundaries.push_back(*cut);
         }
 
         boundaries.push_back(size);
@@ -1053,6 +1097,111 @@ private:
           const std::span<const std::pair<std::size_t, std::uint64_t>> payloads)
         : simulator_{dfa, ignored, payloads}
     {}
+
+    /**
+     * @brief Computes chunk_boundaries() where exactly one byte certifies and the input is contiguous one-byte elements
+     *        that are not volatile, comparing each element read with that byte.
+     *
+     * A target past the previous boundary that holds the byte is its boundary. Any other target's search starts one
+     * past the target when the target lies past the previous boundary, and one past that boundary otherwise. It
+     * compares up to eight elements, and on a miss short of the input's end calls std::memchr from the element after
+     * them. A call costs more than a few comparisons. The start is chosen by a branch rather than as a maximum: when
+     * the target is ahead, the search's address is computed from the target, and otherwise from the previous boundary.
+     * On a newline at every third byte, two bytes past each target of a plan in a chunk per three bytes, the eight
+     * comparisons and the branch together cut the plan's time by 36% under GCC 13, 37% under Clang 19 and 72% under GCC
+     * 14 against a search that compares only its first element and computes its start as one past the maximum of the
+     * target and the previous boundary.
+     * @tparam Iterator Contiguous iterator type over nonvolatile one-byte elements.
+     * @param begin Iterator to the beginning of the input.
+     * @param size The input's size.
+     * @param chunks As for chunk_boundaries().
+     * @param sole The one certified byte, sole_split_point()'s.
+     * @return As for chunk_boundaries().
+     */
+    template <common::concepts::Random_access_byte_iterator Iterator>
+    [[nodiscard]] static std::vector<std::size_t> sole_byte_boundaries(
+            Iterator begin, const std::size_t size, const std::size_t chunks, const char sole)
+    {
+        const auto byte{static_cast<unsigned char>(sole)};
+
+        const auto holds{[begin, byte](const std::size_t at) {
+            const auto element{static_cast<unsigned char>(begin[static_cast<std::ptrdiff_t>(at)])};
+
+            return element == byte;
+        }};
+
+        constexpr std::size_t direct_comparisons{8};
+
+        const auto search{[begin, size, byte, &holds](const std::size_t from) {
+            const auto compared_end{std::min(from + direct_comparisons, size)};
+
+            for (auto offset{from}; offset < compared_end; ++offset)
+            {
+                if (holds(offset))
+                {
+                    return offset;
+                }
+            }
+
+            if (compared_end == size)
+            {
+                return size;
+            }
+
+            const auto first{std::to_address(begin)};
+
+            const void* const found{std::memchr(first + compared_end, byte, size - compared_end)};
+
+            if (found == nullptr)
+            {
+                return size;
+            }
+
+            const auto at{static_cast<const std::iter_value_t<Iterator>*>(found)};
+
+            return static_cast<std::size_t>(at - first);
+        }};
+
+        std::vector<std::size_t> boundaries{0};
+
+        // A chunk needs at least one byte, so asking for more chunks than bytes only adds iterations that can find
+        // nothing.
+        const auto usable{std::min(chunks, size)};
+
+        // The ideal offsets size * index / usable, accumulated step by step so that nothing multiplies.
+        Division_targets targets{size, usable};
+
+        for (std::size_t index{1}; index < usable; ++index)
+        {
+            const auto target{targets.next()};
+
+            const auto previous{boundaries.back()};
+
+            // The search starts one past the target where it lies past the previous boundary, and one past that
+            // boundary otherwise, so that adjacent certified bytes each open a chunk.
+            std::size_t offset{};
+
+            if (target > previous)
+            {
+                offset = holds(target) ? target : search(target + 1);
+            }
+            else
+            {
+                offset = search(previous + 1);
+            }
+
+            if (offset == size)
+            {
+                break;
+            }
+
+            boundaries.push_back(offset);
+        }
+
+        boundaries.push_back(size);
+
+        return boundaries;
+    }
 
     /**
      * @brief The simulator running the DFA the Lexer was constructed from.

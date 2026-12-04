@@ -1629,6 +1629,68 @@ Separator_census separator_census(
     return census;
 }
 
+/**
+ * @brief Walks the cloud of hypotheses written out as pairs of state and origin, the model is_split_window() decides
+ *        by: every live state with an origin before the window, each byte moving every pair through a live transition,
+ *        the origin set to the byte's offset where a non-re-entrant initial state reads it, and a fresh pair at the
+ *        offset wherever some pair accepted before the byte.
+ * @param simulator The table.
+ * @param window The bytes read.
+ * @return The pairs left, the origin std::numeric_limits<std::size_t>::max() marking a token begun before the window.
+ */
+std::set<std::pair<std::size_t, std::size_t>> reference_cloud(const Simulator& simulator, const std::string_view window)
+{
+    std::set<std::pair<std::size_t, std::size_t>> cloud{};
+
+    const auto states{std::views::iota(std::size_t{0}, simulator.state_count())};
+
+    for (const auto state : states)
+    {
+        if (simulator.is_live(state))
+        {
+            cloud.emplace(state, std::numeric_limits<std::size_t>::max());
+        }
+    }
+
+    const auto init{simulator.init_state()};
+
+    for (std::size_t at{0}; at < window.size(); ++at)
+    {
+        const auto byte{static_cast<unsigned char>(window[at])};
+
+        const auto is_accepting{[&simulator](const std::size_t state) { return simulator.is_accepting(state); }};
+
+        const auto accepting{std::ranges::any_of(cloud | std::views::keys, is_accepting)};
+
+        std::set<std::pair<std::size_t, std::size_t>> next{};
+
+        for (const auto& [state, origin] : cloud)
+        {
+            const auto to{simulator.step(state, byte)};
+
+            if (!to || !simulator.is_live(*to))
+            {
+                continue;
+            }
+
+            const auto begins{state == init && !simulator.init_reentrant()};
+
+            next.emplace(*to, begins ? at : origin);
+        }
+
+        const auto fresh{simulator.step(init, byte)};
+
+        if (accepting && fresh && simulator.is_live(*fresh))
+        {
+            next.emplace(*fresh, at);
+        }
+
+        cloud = std::move(next);
+    }
+
+    return cloud;
+}
+
 } // namespace
 
 TEST(Dfa_test, Empty_dfa_matches_nothing)
@@ -5361,4 +5423,184 @@ TEST(Dfa_test, Shortest_split_window_proves_absence_and_reports_an_exhausted_bud
     const auto [zero, zero_window, zero_origin]{shortest_split_window(lcm_family(1), 0)};
 
     EXPECT_EQ(zero, Shortest_window::Outcome::budget);
+}
+
+TEST(Dfa_test, Window_walk_read_after_every_byte_holds_the_pairs_clouds_verdict_on_the_bytes_read)
+{
+    // The walk keeps each live state empty, single with its origin, or blocked, where the model keeps pairs of state
+    // and origin. Over random tables, some with an initial state that is re-entered, some with states no byte reaches,
+    // and over literal token sets, the walk from every start of every input over {a, b} of up to six bytes, one walk
+    // reset at each start, read after each byte, is alive exactly when the pairs left are some, certified exactly when
+    // they all carry one in-window origin, at that origin, and agrees with is_split_window() on the bytes read.
+    std::mt19937 sequence{0x3A1CU};
+
+    std::vector<Simulator> simulators{};
+
+    for (std::size_t drawn{0}; drawn < 120; ++drawn)
+    {
+        simulators.push_back(random_table(sequence));
+    }
+
+    for (const auto& tokens : std::vector<std::vector<std::pair<std::string_view, std::size_t>>>{
+                 {{"aab", 1}},
+                 {{"aab", 1}, {"bab", 2}},
+                 {{"a", 1}, {"ba", 2}, {"bba", 3}},
+                 {{"a", 1}, {"ab", 2}, {"bba", 3}},
+                 {{"aa", 1}, {"ab", 2}, {"b", 3}}})
+    {
+        simulators.emplace_back(literal_tokens(tokens));
+    }
+
+    const auto verdict{[](const std::set<std::pair<std::size_t, std::size_t>>& cloud) -> std::optional<std::size_t> {
+        if (cloud.empty())
+        {
+            return std::nullopt;
+        }
+
+        const auto& [first_state, origin]{*cloud.begin()};
+
+        const auto agrees{[origin](const std::size_t at) { return at == origin; }};
+
+        if (origin == std::numeric_limits<std::size_t>::max() ||
+            !std::ranges::all_of(cloud | std::views::values, agrees))
+        {
+            return std::nullopt;
+        }
+
+        return origin;
+    }};
+
+    std::size_t certified{0};
+
+    std::size_t emptied{0};
+
+    for (const auto& simulator : simulators)
+    {
+        Window_walk walk{simulator};
+
+        for (const auto& input : words("ab", 6))
+        {
+            for (std::size_t start{0}; start < input.size(); ++start)
+            {
+                walk.reset();
+
+                for (auto end{start + 1}; end <= input.size(); ++end)
+                {
+                    walk.step(static_cast<unsigned char>(input[end - 1]));
+
+                    const auto read{std::string_view{input}.substr(start, end - start)};
+
+                    const auto cloud{reference_cloud(simulator, read)};
+
+                    const auto expected{verdict(cloud)};
+
+                    ASSERT_EQ(walk.alive(), !cloud.empty()) << input << ' ' << start << ' ' << end;
+                    ASSERT_EQ(walk.certified(), expected) << input << ' ' << start << ' ' << end;
+                    ASSERT_EQ(is_split_window(simulator, read), expected) << input << ' ' << start << ' ' << end;
+
+                    if (expected)
+                    {
+                        ++certified;
+                    }
+
+                    if (cloud.empty())
+                    {
+                        ++emptied;
+                    }
+                }
+            }
+        }
+    }
+
+    // Both verdicts and both endings occur, so the agreement is over real certificates and real empty clouds.
+    EXPECT_GT(certified, 0U);
+    EXPECT_GT(emptied, 0U);
+}
+
+TEST(Dfa_test, A_window_walk_whose_cloud_empties_stays_refused_though_a_later_start_certifies)
+{
+    // Over {aab} the walk over no bytes certifies nothing, every live state blocked; aa certifies at its start, and aaa
+    // empties the cloud, since no completely tokenizable input holds it, so the walk stays refused through a fourth
+    // byte although aab, the walk from the second byte, certifies at its start. A token set with no live state has no
+    // hypothesis at all.
+    const Simulator simulator{literal_tokens({{"aab", 1}})};
+
+    Window_walk walk{simulator};
+
+    EXPECT_TRUE(walk.alive());
+    EXPECT_EQ(walk.certified(), std::nullopt);
+
+    walk.step('a');
+
+    EXPECT_EQ(walk.certified(), std::nullopt);
+
+    walk.step('a');
+
+    EXPECT_EQ(walk.certified(), std::optional<std::size_t>{0});
+
+    walk.step('a');
+
+    EXPECT_FALSE(walk.alive());
+    EXPECT_EQ(walk.certified(), std::nullopt);
+
+    walk.step('b');
+
+    EXPECT_FALSE(walk.alive());
+    EXPECT_EQ(walk.certified(), std::nullopt);
+
+    EXPECT_EQ(is_split_window(simulator, "aaab"), std::nullopt);
+    EXPECT_EQ(is_split_window(simulator, "aab"), std::optional<std::size_t>{0});
+
+    const Simulator nothing{literal_tokens({})};
+
+    const Window_walk none{nothing};
+
+    EXPECT_FALSE(none.alive());
+    EXPECT_EQ(none.certified(), std::nullopt);
+}
+
+TEST(Dfa_test, A_window_walk_copied_before_or_after_a_byte_goes_on_alone_and_one_moved_from_holds_no_hypothesis)
+{
+    // Over {aab} the walk over aa certifies at its start, and the one over aaba at 3. A copy made before the first byte
+    // and one made after it each go on from the bytes read in storage of their own; a walk moved from holds no
+    // hypothesis, and the walk moved to goes on from the source's bytes and their count.
+    const Simulator simulator{literal_tokens({{"aab", 1}})};
+
+    Window_walk walk{simulator};
+
+    Window_walk initial{walk};
+
+    initial.step('a');
+
+    EXPECT_TRUE(walk.alive());
+    EXPECT_EQ(walk.certified(), std::nullopt);
+    EXPECT_EQ(initial.certified(), std::nullopt);
+
+    Window_walk stepped{initial};
+
+    stepped.step('a');
+
+    EXPECT_EQ(stepped.certified(), std::optional<std::size_t>{0});
+    EXPECT_EQ(initial.certified(), std::nullopt);
+
+    Window_walk taken{std::move(stepped)};
+
+    EXPECT_EQ(taken.certified(), std::optional<std::size_t>{0});
+    EXPECT_FALSE(stepped.alive());
+    EXPECT_EQ(stepped.certified(), std::nullopt);
+
+    taken.step('b');
+    taken.step('a');
+
+    EXPECT_EQ(taken.certified(), std::optional<std::size_t>{3});
+
+    Window_walk taken_initial{std::move(walk)};
+
+    EXPECT_TRUE(taken_initial.alive());
+    EXPECT_FALSE(walk.alive());
+
+    taken_initial.step('a');
+    taken_initial.step('a');
+
+    EXPECT_EQ(taken_initial.certified(), std::optional<std::size_t>{0});
 }

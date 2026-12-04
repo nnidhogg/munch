@@ -451,18 +451,38 @@ tell.
 
 `chunk_boundaries_with_window_budget(input, chunks, longest)` plans as `chunk_boundaries_with_windows(input, chunks)`
 does, with windows of two to `longest` bytes, the window budget, in place of two to four. A budget above four finds
-windows that four bytes miss, at the cost of one certification per new distinct spelling, and one under two tries no
-window. The planner behind both forms, `core::Window_planner` of `munch/core/window_planner.hpp`, takes the budget in
-its constructor, `Window_planner(longest)`, and is constructed without one at `Window_planner::longest_window`, four
-bytes. The budget a token set needs is the anchor-free span's question: over an inventory of windows of two to `longest`
-bytes that `is_split_window()` certifies, each at the origin it reports, `anchor_free_span(inventory)` is the longest
-run of positions a completely tokenizable input can carry with no anchor of the inventory, so when it is bounded every
-longer run of such an input holds one. When no byte certifies, every inventory window is eligible, within the window
-budget, but at each target the planner tries the starts at or beyond its floor and stops at the first certificate, so a
-plan can pass over anchors. The smallest budget for which such an inventory's span is bounded, when there is one, is the
-width that closes the token set's longest gap. Over the tokens ba, aba and babb no byte certifies, the windows of two to
-four bytes over a and b that certify leave the span unbounded, since no window of a run of ba is among them, and those
-of two to five bound it at 4:
+windows that four bytes miss, and one under two tries no window. The planner behind both forms, `core::Window_planner`
+of `munch/core/window_planner.hpp`, takes the budget in its constructor, `Window_planner(longest)`, and is constructed
+without one at `Window_planner::longest_window`, four bytes. From each start it tries it reads one `dfa::Window_walk` of
+`munch/dfa/split_window.hpp`, the cloud of hypotheses `is_split_window()` decides by, stepped a byte at a time and read
+after every byte, so the lengths at the start are decided in one pass of at most `longest` bytes, ascending until the
+first certifies, each byte in time linear in one more than the live states, and it remembers what each walk found by the
+bytes the walk read, every walk that had all `longest` bytes before it and, up to as many bytes of spellings as the
+input holds, a walk nearer the input's end that certified or whose cloud emptied, so a start whose bytes begin with a
+remembered spelling is answered without a walk, at the unrestricted budget too. A plan keeps one walk across its
+targets, built at the first start walked. The budget `std::numeric_limits<std::size_t>::max()` is the unrestricted one,
+and the walk keeps it affordable: a walk that reads to the input's end with its cloud alive and nothing certified proves
+that no later start certifies either, so at a budget of at least the bytes from a target's floor to the input's end, on
+an input whose cloud from the floor stays nonempty, as every completely tokenizable input's does, the target costs at
+most one walk, from the floor to the least end of a certified window of two bytes or more beginning at or after it, or,
+where there is none, at most one walk to the input's end, from the floor itself unless a core filters the walk. The
+budget a token set needs is the anchor-free span's question: over an inventory of windows of two to `longest` bytes that
+`is_split_window()` certifies, each at the origin it reports, `anchor_free_span(inventory)` is the longest run of
+positions a completely tokenizable input can carry with no anchor of the inventory, so when it is bounded every longer
+run of such an input holds one. When no byte certifies, every inventory window is eligible, within the window budget,
+and at each target the planner tries the starts at or beyond its floor and stops at the first certificate. If the input
+is also completely tokenizable, that certificate's cut is the least anchor of the input's certified windows of two to
+`longest` bytes that begin at or after the floor, so a plan can pass over an anchor at or after a target's floor, but
+only when every window of at most `longest` bytes that certifies it begins before the floor, or when only longer windows
+certify it. When no byte certifies and the input is completely tokenizable, over an inventory of certified windows of
+two to w bytes, w at most `longest`, whose span S is bounded, every cut lies at most S + w - 2 bytes past its floor, and
+every target whose floor lies at least S + w - 1 bytes before the input's end gets a cut. At the unrestricted budget
+every such inventory is within the budget, so both hold for all of them at once, and no anchor is passed over for the
+budget: a plan passes over one only when every window that certifies it begins before the floor. On malformed input the
+first certificate's cut need not be the least anchor. The smallest budget for which such an inventory's span is bounded,
+when there is one, is the width that closes the token set's longest gap. Over the tokens ba, aba and babb no byte
+certifies, the windows of two to four bytes over a and b that certify leave the span unbounded, since no window of a run
+of ba is among them, and those of two to five bound it at 4:
 
 ```cpp
 builder.add_token(text("ba"), Token::Ba, 1);
