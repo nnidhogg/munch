@@ -99,7 +99,7 @@ enum class Property
 [[nodiscard]] std::span<const utf8::Code_point_range> ranges(Property property) noexcept;
 
 /**
- * @brief Returns the Unicode version the property tables were generated from, such as "17.0.0".
+ * @brief Returns the Unicode version the property tables were generated from, such as "18.0.0".
  * @return The version string.
  */
 [[nodiscard]] std::string_view version() noexcept;

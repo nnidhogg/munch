@@ -17,7 +17,7 @@ and lists what is out of scope and why, `FAITHFULNESS.md` checks each Lean state
 
 | Tool    | Version                                                               |
 | ------- | --------------------------------------------------------------------- |
-| elan    | 4.2.4                                                                 |
+| elan    | 4.5.0                                                                 |
 | Lean    | 4.36.0 (`leanprover/lean4:v4.36.0`, the stable release on 2026-11-25) |
 | mathlib | `v4.36.0`, revision `fc4f59e577feb1a4956671bc04ac18aaaf8cd842`        |
 

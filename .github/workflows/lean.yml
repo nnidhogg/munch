@@ -29,7 +29,8 @@ jobs:
         uses: actions/checkout@v7
 
       # elan with its toolchain and the packages the manifests pin, mathlib's build included, are kept in the Actions
-      # cache under the toolchain and the manifests; the two developments themselves are built on every run.
+      # cache under elan's version, the toolchain and the manifests; the two developments themselves are built on every
+      # run.
       - name: Restore elan and the Lean packages
         id: lean
         uses: actions/cache@v6
@@ -37,16 +38,16 @@ jobs:
           path: |
             ~/.elan
             paper/split-points/lean/.lake/packages
-          key: lean-${{ hashFiles('paper/*/lean/lean-toolchain', 'paper/*/lean/lake-manifest.json') }}
+          key: lean-elan-4.5.0-${{ hashFiles('paper/*/lean/lean-toolchain', 'paper/*/lean/lake-manifest.json') }}
 
-      # elan 4.2.4, the version the READMEs name, pinned by digest: elan-init.sh only downloads this installer, and
+      # elan 4.5.0, the version the READMEs name, pinned by digest: elan-init.sh only downloads this installer, and
       # always from the latest release.
       - name: Install elan and the toolchain
         if: steps.lean.outputs.cache-hit != 'true'
         run: |
           curl -sSfL -o elan.tar.gz \
-                https://github.com/leanprover/elan/releases/download/v4.2.4/elan-x86_64-unknown-linux-gnu.tar.gz
-          echo "42b94d4244e8353142c456ec0e4ca6528fd898a6c604d4059f494e706e431f63  elan.tar.gz" | sha256sum -c -
+                https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz
+          echo "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  elan.tar.gz" | sha256sum -c -
           tar xzf elan.tar.gz
           ./elan-init -y --no-modify-path --default-toolchain "$(cat paper/split-points/lean/lean-toolchain)"
 

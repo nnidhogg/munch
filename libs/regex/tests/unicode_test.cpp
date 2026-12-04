@@ -211,5 +211,5 @@ TEST(Unicode_test, Ranges_are_the_tables_the_builders_expand)
 
 TEST(Unicode_test, Version_names_the_pinned_database)
 {
-    EXPECT_EQ(unicode::version(), "17.0.0");
+    EXPECT_EQ(unicode::version(), "18.0.0");
 }

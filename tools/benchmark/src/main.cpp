@@ -441,7 +441,7 @@ munch::core::Lexer build_xid_lexer()
 /**
  * @brief Measures the construction cost of a Unicode identifier grammar over the XID properties.
  *
- * The identifier pattern expands the two XID property tables, 1497 code point ranges, into byte alternatives: the
+ * The identifier pattern expands the two XID property tables, 1523 code point ranges, into byte alternatives: the
  * construction stress case a generated property class poses. Three figures make the whole story visible: register/xid
  * covers expanding the properties into patterns and registering them, build/xid covers finalization through build() as
  * in the keyword-scale measurement, and total/xid is one pass through both.

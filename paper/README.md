@@ -149,9 +149,9 @@ That commit is not on `master`: the history was squashed after it, and it is kep
 `benchmark/split-points-2026-07` so these steps keep working. One caveat about it: at that commit `mdspan` was fetched
 from a moving branch rather than a pinned revision, so a reproduction today may compile against different dependency
 sources than the archived numbers did. The builds this repository was verified against resolved it to
-`884f17a24301955d47cbb22318f06b8d8bee7ca3`, which is what `master` now pins; add `-DFETCHCONTENT_SOURCE_DIR_MDSPAN`
-pointing at that revision to remove the doubt entirely. The tip's benchmark is a later, interleaved harness that would
-not reproduce these numbers even on the same machine.
+`884f17a24301955d47cbb22318f06b8d8bee7ca3`; add `-DFETCHCONTENT_SOURCE_DIR_MDSPAN` pointing at that revision to remove
+the doubt entirely. The tip's benchmark is a later, interleaved harness that would not reproduce these numbers even on
+the same machine.
 
 The checkout matters: `master` moves, and the benchmark's definitions move with it, so building the tip reproduces a
 different program. Throughput naturally varies by machine; the point of the worktree is that the *program* is the one

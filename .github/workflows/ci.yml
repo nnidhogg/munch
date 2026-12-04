@@ -269,8 +269,8 @@ jobs:
       - name: Fetch the pinned Unicode database
         run: |
           curl -sSf -o DerivedCoreProperties.txt \
-                https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt
-          echo "24c7fed1195c482faaefd5c1e7eb821c5ee1fb6de07ecdbaa64b56a99da22c08  DerivedCoreProperties.txt" \
+                https://www.unicode.org/Public/18.0.0/ucd/DerivedCoreProperties.txt
+          echo "09c928886a178fcafd93c29e4bd59073a058e5a100b716d425cb563ab50f68c9  DerivedCoreProperties.txt" \
                 | sha256sum -c -
 
       - name: Regenerate the XID tables
@@ -294,25 +294,25 @@ jobs:
       # is locked to was generated from, which is the language the audit's logos reader must model.
       - name: Fetch the pinned Unicode databases
         run: |
-          mkdir -p ucd/17.0.0 ucd/16.0.0
-          curl -sSf -o ucd/17.0.0/DerivedCoreProperties.txt \
-                https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt
-          curl -sSf -o ucd/17.0.0/PropList.txt \
-                https://www.unicode.org/Public/17.0.0/ucd/PropList.txt
-          curl -sSf -o ucd/17.0.0/DerivedGeneralCategory.txt \
-                https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedGeneralCategory.txt
+          mkdir -p ucd/18.0.0 ucd/16.0.0
+          curl -sSf -o ucd/18.0.0/DerivedCoreProperties.txt \
+                https://www.unicode.org/Public/18.0.0/ucd/DerivedCoreProperties.txt
+          curl -sSf -o ucd/18.0.0/PropList.txt \
+                https://www.unicode.org/Public/18.0.0/ucd/PropList.txt
+          curl -sSf -o ucd/18.0.0/DerivedGeneralCategory.txt \
+                https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedGeneralCategory.txt
           curl -sSf -o ucd/16.0.0/DerivedCoreProperties.txt \
                 https://www.unicode.org/Public/16.0.0/ucd/DerivedCoreProperties.txt
           curl -sSf -o ucd/16.0.0/PropList.txt \
                 https://www.unicode.org/Public/16.0.0/ucd/PropList.txt
           curl -sSf -o ucd/16.0.0/DerivedGeneralCategory.txt \
                 https://www.unicode.org/Public/16.0.0/ucd/extracted/DerivedGeneralCategory.txt
-          cd ucd/17.0.0
-          echo "24c7fed1195c482faaefd5c1e7eb821c5ee1fb6de07ecdbaa64b56a99da22c08  DerivedCoreProperties.txt" \
+          cd ucd/18.0.0
+          echo "09c928886a178fcafd93c29e4bd59073a058e5a100b716d425cb563ab50f68c9  DerivedCoreProperties.txt" \
                 | sha256sum -c -
-          echo "130dcddcaadaf071008bdfce1e7743e04fdfbc910886f017d9f9ac931d8c64dd  PropList.txt" \
+          echo "f438f532e8737bb8a2702126cdf9c4af5e357c58c7acf9d9eb2fc7c1a1d955d6  PropList.txt" \
                 | sha256sum -c -
-          echo "d62e5bab70ca74f099343f71224fa051cb1fdd61a1ab45c0488c44cfc0b6102e  DerivedGeneralCategory.txt" \
+          echo "d6b151d2d40ee9b1876d26f417980f45ffae47b6055ccf7203cb31f07a030f94  DerivedGeneralCategory.txt" \
                 | sha256sum -c -
           cd ../16.0.0
           echo "39d35161f2954497f69e08bdb9e701493f476a3d30222de20028feda36c1dabd  DerivedCoreProperties.txt" \
@@ -324,9 +324,9 @@ jobs:
 
       - name: Regenerate the class tables
         run: |
-          python3 tools/unicode/generate_classes.py --version 17.0.0 \
-                ucd/17.0.0/DerivedCoreProperties.txt ucd/17.0.0/PropList.txt \
-                ucd/17.0.0/DerivedGeneralCategory.txt
+          python3 tools/unicode/generate_classes.py --version 18.0.0 \
+                ucd/18.0.0/DerivedCoreProperties.txt ucd/18.0.0/PropList.txt \
+                ucd/18.0.0/DerivedGeneralCategory.txt
           python3 tools/unicode/generate_classes.py --version 16.0.0 \
                 ucd/16.0.0/DerivedCoreProperties.txt ucd/16.0.0/PropList.txt \
                 ucd/16.0.0/DerivedGeneralCategory.txt tools/audit/src/logos_class_ranges.inc

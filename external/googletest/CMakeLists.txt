@@ -24,7 +24,7 @@ else ()
 
     FetchContent_Declare(
             googletest
-            URL https://github.com/google/googletest/archive/release-1.12.1.zip
+            URL https://github.com/google/googletest/archive/v1.18.0.zip
     )
     FetchContent_MakeAvailable(googletest)
 endif ()
