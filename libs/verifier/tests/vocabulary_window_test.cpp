@@ -11,7 +11,9 @@
 #include <map>
 #include <optional>
 #include <random>
+#include <ranges>
 #include <set>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -293,6 +295,22 @@ struct Trie_size
 };
 
 /**
+ * @brief The two bounds on the nodes of the shortest-window search, with N and K counted in characters.
+ */
+struct Node_bounds
+{
+    /**
+     * @brief The bound counting one node per word below K symbols, which grows with the number of symbols.
+     */
+    std::size_t by_words{};
+
+    /**
+     * @brief The bound counting the nodes by each image's longest state, whatever the number of symbols.
+     */
+    std::size_t by_longest_state{};
+};
+
+/**
  * @brief Returns the size of a vocabulary's trie, counted in characters.
  * @param tokens The tokens.
  * @return N and K.
@@ -335,14 +353,32 @@ std::size_t merged_bound(const std::vector<std::string>& tokens)
 }
 
 /**
- * @brief Returns the bound on the search's nodes, (s^K - 1)/(s - 1) + N 2^(K - 1) for s >= 2 symbols.
+ * @brief Returns the two bounds on the search's nodes for s >= 2 symbols, each a sum over the nonempty token prefixes p
+ *        with c(p) the number of nonempty proper suffixes of p that are token prefixes: (s^K - 1)/(s - 1) plus the sum
+ *        of 2^c(p), and 1 plus the sum of (|p| - 1) + (K - |p| + 1) 2^c(p).
  * @param tokens The tokens, nonempty.
  * @param symbols The number of symbols, s.
- * @return The bound.
+ * @return The two bounds.
  */
-std::size_t node_bound(const std::vector<std::string>& tokens, const std::size_t symbols)
+Node_bounds node_bounds_of(const std::vector<std::string>& tokens, const std::size_t symbols)
 {
-    const auto [states, longest]{trie_size_of(tokens)};
+    std::set<std::vector<std::string>> prefixes{};
+
+    std::size_t longest{0};
+
+    for (const auto& token : tokens)
+    {
+        const auto characters{characters_of(token)};
+
+        longest = std::max(longest, characters.size());
+
+        for (std::size_t length{1}; length <= characters.size(); ++length)
+        {
+            const auto prefix{std::span{characters}.first(length)};
+
+            prefixes.emplace(prefix.begin(), prefix.end());
+        }
+    }
 
     std::size_t power{1};
 
@@ -351,9 +387,47 @@ std::size_t node_bound(const std::vector<std::string>& tokens, const std::size_t
         power *= symbols;
     }
 
-    const auto short_words{(power - 1) / (symbols - 1)};
+    Node_bounds bounds{.by_words = (power - 1) / (symbols - 1), .by_longest_state = 1};
 
-    return short_words + states * (std::size_t{1} << (longest - 1));
+    for (const auto& prefix : prefixes)
+    {
+        const auto is_token_prefix{[&prefixes, &prefix](const std::size_t count) {
+            const auto suffix{std::span{prefix}.subspan(count)};
+
+            const std::vector<std::string> spelled{suffix.begin(), suffix.end()};
+
+            return prefixes.contains(spelled);
+        }};
+
+        const auto dropped{std::views::iota(std::size_t{1}, prefix.size())};
+
+        const auto suffixes{static_cast<std::size_t>(std::ranges::count_if(dropped, is_token_prefix))};
+
+        const auto images{std::size_t{1} << suffixes};
+
+        const auto longer_than_window{prefix.size() - 1};
+
+        const auto capped_lengths{longest - prefix.size() + 1};
+
+        bounds.by_words += images;
+
+        bounds.by_longest_state += longer_than_window + capped_lengths * images;
+    }
+
+    return bounds;
+}
+
+/**
+ * @brief Returns the bound on the search's nodes, the smaller of the two node_bounds_of() gives, for s >= 2 symbols.
+ * @param tokens The tokens, nonempty.
+ * @param symbols The number of symbols, s.
+ * @return The bound.
+ */
+std::size_t node_bound(const std::vector<std::string>& tokens, const std::size_t symbols)
+{
+    const auto [by_words, by_longest_state]{node_bounds_of(tokens, symbols)};
+
+    return std::min(by_words, by_longest_state);
 }
 
 /**
@@ -842,6 +916,40 @@ TEST(Vocabulary_window_test, A_character_of_four_bytes_is_one_symbol_so_the_sole
     EXPECT_EQ(outcome, Outcome_t::found);
     EXPECT_EQ(window, "😀");
     EXPECT_EQ(origin, 0U);
+}
+
+TEST(Vocabulary_window_test, Each_node_bound_is_the_smaller_on_a_vocabulary_of_its_own_and_the_search_stays_within_both)
+{
+    // The 26 letters with aaa: the bound by words is 735 and the bound by longest states 90.
+    std::vector<std::string> letters{};
+
+    for (char letter{'a'}; letter <= 'z'; ++letter)
+    {
+        letters.push_back(std::string{letter});
+    }
+
+    letters.push_back("aaa");
+
+    const auto [letter_words, letter_states]{node_bounds_of(letters, 26)};
+
+    EXPECT_EQ(letter_words, 735U);
+    EXPECT_EQ(letter_states, 90U);
+    EXPECT_EQ(node_bound(letters, 26), 90U);
+    EXPECT_EQ(shortest_vocabulary_window(letters, node_bound(letters, 26)).outcome, Outcome_t::found);
+
+    // Every word of three letters over 0 and 1: the bound by words is 49 and the bound by longest states 75.
+    const auto words{binary_words(3)};
+
+    const auto [binary_words_bound, binary_states]{node_bounds_of(words, 2)};
+
+    EXPECT_EQ(binary_words_bound, 49U);
+    EXPECT_EQ(binary_states, 75U);
+    EXPECT_EQ(node_bound(words, 2), 49U);
+
+    // The search meets every one of its 15 nodes and finds no window.
+    EXPECT_EQ(shortest_vocabulary_window(words, "01", node_bound(words, 2)).outcome, Outcome_t::none);
+    EXPECT_EQ(shortest_vocabulary_window(words, "01", 15).outcome, Outcome_t::none);
+    EXPECT_EQ(shortest_vocabulary_window(words, "01", 14).outcome, Outcome_t::budget);
 }
 
 TEST(Vocabulary_window_test, Over_ascii_the_overloads_agree_and_over_a_two_byte_letter_the_windows_are_the_byte_windows)

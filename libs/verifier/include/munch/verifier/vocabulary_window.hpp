@@ -165,16 +165,24 @@ inline constexpr std::size_t shortest_vocabulary_window_budget{1U << 20U};
  * its exhaustion proves that none exists. Below K symbols there is at most one node per word, and from K symbols on
  * every state of an image is a nonempty suffix of the last K symbols, so an image is its longest state p with some of
  * the c(p) nonempty proper suffixes of p that are token prefixes; with s >= 2 symbols the nodes are at most
- * (s^K - 1)/(s - 1) plus the sum of 2^c(p) over the nonempty token prefixes p, at most (s^K - 1)/(s - 1) + N 2^(K - 1):
- * exponential in K alone, against (n + 2) 2^(n - 1) for shortest_split_window() over n live states. Over two symbols,
- * with every word of r symbols and any words of r + 1 symbols, a shortest window, when one exists, has at most 2r^2
- * symbols for r up to 3, where the tests decide every such dictionary, and every word of r + 1 symbols but a^(r+1), for
- * a symbol a, gives one of exactly 2r^2 symbols for r up to 6, as the tests check. The budget bounds the nodes visited,
- * as it bounds shortest_split_window()'s, and running out is reported as such, never as an answer. A node holds its
- * image, up to N states below K symbols and at most K from K symbols on, so a caller with little memory to spare on a
- * large vocabulary passes less. A window found is certified and witnessed, where shortest_split_window()'s is certified
- * on the condition that it occurs. An empty vocabulary has no window, and the answer is Outcome::none whatever the
- * budget.
+ * (s^K - 1)/(s - 1) plus the sum of 2^c(p) over the nonempty token prefixes p, at most (s^K - 1)/(s - 1) + N 2^(K - 1).
+ * After a nonempty window every state of an image is a nonempty suffix of a state followed by the window, so below K
+ * symbols a longest state p longer than the window ends with the whole window, and p with the window's length, one of
+ * |p| - 1 lengths, names the node, and otherwise every state is a suffix of the window, so the image is p with some of
+ * those c(p) suffixes, at each of the K - |p| + 1 capped lengths from |p| to K; so with the start the nodes are also at
+ * most 1 plus the sum of (|p| - 1) + (K - |p| + 1) 2^c(p) over the nonempty token prefixes p, at most
+ * 1 + (N - 1)(K - 1 + 2^(K - 1)) whatever the number of symbols, since c(p) <= |p| - 1 and 2^m >= m + 1. With s >= 2
+ * symbols the search meets at most the smaller of the two sums, and neither implies the other: over the 26 letters with
+ * aaa the first is 735 and the second 90, and over the eight words of three symbols on {a, b} the first is 49 and the
+ * second 75. Both are exponential in K alone, against (n + 2) 2^(n - 1) for shortest_split_window() over n live states.
+ * Over two symbols, with every word of r symbols and any words of r + 1 symbols, a shortest window, when one exists,
+ * has at most 2r^2 symbols for r up to 3, where the tests decide every such dictionary, and every word of r + 1 symbols
+ * but a^(r+1), for a symbol a, gives one of exactly 2r^2 symbols for r up to 6, as the tests check. The budget bounds
+ * the nodes visited, as it bounds shortest_split_window()'s, and running out is reported as such, never as an answer. A
+ * node holds its image, up to N states below K symbols and at most K from K symbols on, so a caller with little memory
+ * to spare on a large vocabulary passes less. A window found is certified and witnessed, where
+ * shortest_split_window()'s is certified on the condition that it occurs. An empty vocabulary has no window, and the
+ * answer is Outcome::none whatever the budget.
  * @param tokens The tokens, each spelled by its bytes, nonempty and each once.
  * @param budget The most search nodes visited before the search gives up; zero visits none.
  * @return A shortest certified window that some completely tokenizable input contains, with its origin, Outcome::none

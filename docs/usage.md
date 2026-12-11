@@ -1339,16 +1339,19 @@ and when every symbol is a token exactly the tokens are.
 `shortest_vocabulary_window()` decides every finite vocabulary by a breadth-first search over the pairs of such an image
 and the window's length capped at K, the symbols ascending, so the window returned is the least in symbol order among
 the shortest, and the search's exhaustion proves that none exists. With s >= 2 symbols it meets at most
-(s^K - 1)/(s - 1) + N 2^(K - 1) nodes, exponential in K alone, so it takes a budget of nodes,
-`shortest_vocabulary_window_budget` by default, and returns `Outcome::budget` when it runs out, as
-`shortest_split_window()` does. Over two symbols, with every word of r symbols and any words of r + 1 symbols, a
-shortest window, when one exists, has at most 2r^2 symbols for r up to 3, where the tests decide every such dictionary,
-and every word of r + 1 symbols but a^(r+1), for a symbol a, gives one of exactly 2r^2 symbols for r up to 6, as the
-tests check. The cloud model refuses the windows there: on each of the 256 such dictionaries over {a, b} at r = 2,
-`shortest_split_window()` on the tokens' trie certifies no window, while over every word of two symbols and every word
-of three but aaa the search finds aaabbaaa at origin 7. Biskup and Plandowski's extremal binary Huffman code with
-longest codewords of r + 1 symbols has shortest synchronizing strings of 2r^2 - 1 symbols, one fewer (*Shortest
-synchronizing strings for Huffman codes*, Theoretical Computer Science 410, 2009, Theorem 21).
+(s^K - 1)/(s - 1) + N 2^(K - 1) nodes, and with any number of symbols at most 1 + (N - 1)(K - 1 + 2^(K - 1)), so with
+s >= 2 at most the smaller of the two, neither implying the other: over the 26 letters with aaa the first is 819 and the
+second 169, and over the eight words of three symbols on {a, b} the first is 67 and the second 85. Both are exponential
+in K alone, so the search takes a budget of nodes, `shortest_vocabulary_window_budget` by default, and returns
+`Outcome::budget` when it runs out, as `shortest_split_window()` does. Over two symbols, with every word of r symbols
+and any words of r + 1 symbols, a shortest window, when one exists, has at most 2r^2 symbols for r up to 3, where the
+tests decide every such dictionary, and every word of r + 1 symbols but a^(r+1), for a symbol a, gives one of exactly
+2r^2 symbols for r up to 6, as the tests check. The cloud model refuses the windows there: on each of the 256 such
+dictionaries over {a, b} at r = 2, `shortest_split_window()` on the tokens' trie certifies no window, while over every
+word of two symbols and every word of three but aaa the search finds aaabbaaa at origin 7. Biskup and Plandowski's
+extremal binary Huffman code with longest codewords of r + 1 symbols has shortest synchronizing strings of 2r^2 - 1
+symbols, one fewer (*Shortest synchronizing strings for Huffman codes*, Theoretical Computer Science 410, 2009,
+Theorem 21).
 
 `vocabulary_window()` decides the vocabularies whose scanner never fails, every input over the symbols beginning a
 completely tokenizable input, in polynomial time: among them those in which every symbol is a token, as in forward
