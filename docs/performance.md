@@ -135,7 +135,13 @@ literals alone, whose keys would still take 32 GB. Each set is therefore held as
 of closures stamps the members it takes in an array kept for every union, so the stamp array needs no clearing between
 unions, and it keeps a hash of its members that does not depend on their order, so it is looked up and compared unsorted
 and only a set seen for the first time is sorted. The union of 200,000 builds in about 13 s at a peak of 0.45 GB, and
-the XID identifier pattern determinizes within a few percent of its time over bit sets.
+the XID identifier pattern determinizes within a few percent of its time over bit sets. The trie looks each prefix's
+child up in its own transitions, which index the edges by state and label already, rather than in a map of children kept
+beside them: over 200,000 distinct random literals of 1 to 32 lowercase letters, `regex::to_nfa()` peaks at 436,532 KiB
+in 1.77 s where the separate map took 616,816 KiB and 2.22 s under GCC 13.3.0, and at 436,448 KiB in 1.67 s where it
+took 616,728 KiB and 2.38 s under Clang 19.1.1, medians of five runs, with the same NFA, and the one-rule lexer of those
+literals, 2,149,924 DFA states, builds in 87.2 s at a peak of 1,807,464 KiB where the map took 98.8 s and 1,859,000 KiB
+under GCC 13.3.0.
 
 ## **The Remaining Headroom Is Parallel**
 

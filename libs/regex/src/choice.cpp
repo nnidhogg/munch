@@ -1,8 +1,6 @@
 #include <algorithm>
 #include <iterator>
-#include <map>
 #include <stdexcept>
-#include <utility>
 #include <variant>
 #include <vector>
 
@@ -18,7 +16,8 @@ namespace
  *
  * The trie has no epsilon transition, and subset construction finds the same prefixes in it as in the union of the
  * texts' chains, in the same order, so it determinizes to the same DFA; it holds one state per prefix where the union
- * holds one per byte of every text, a start for each text and a start of its own.
+ * holds one per byte of every text, a start for each text and a start of its own. A prefix's child on a byte is looked
+ * up in the trie's own transitions, whose entry for the prefix's state and the byte holds that child alone.
  * @param texts The alternatives, each a Text node.
  * @return NFA builder representing the choice.
  */
@@ -26,19 +25,23 @@ namespace
 {
     nfa::Builder trie{};
 
-    std::map<std::pair<nfa::Nfa::State_t, char>, nfa::Nfa::State_t> children{};
+    const auto child{[&trie](const nfa::Nfa::State_t parent, const char byte) {
+        const nfa::Label label{byte};
 
-    const auto child{[&trie, &children](const nfa::Nfa::State_t parent, const char byte) {
-        const auto [entry, added]{children.try_emplace({parent, byte}, 0)};
+        const auto& transitions{trie.transitions()};
 
-        auto& [edge, state]{*entry};
+        const auto found{transitions.find({parent, label})};
 
-        if (added)
+        if (found != transitions.end())
         {
-            state = trie.next_state();
+            const auto& [edge, targets]{*found};
 
-            trie.add_transition(parent, nfa::Label{byte}, state);
+            return *targets.begin();
         }
+
+        const auto state{trie.next_state()};
+
+        trie.add_transition(parent, label, state);
 
         return state;
     }};
