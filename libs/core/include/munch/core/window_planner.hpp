@@ -116,8 +116,8 @@ public:
      * nonempty, as every completely tokenizable input's does, the search walks at most once: from the floor until the
      * least end of a certified window of two bytes or more beginning at or after it, its cut then the least such
      * window's anchor, or, where none exists, at most once to the input's end, from the floor itself unless a core
-     * filters the walk. Each byte of a walk costs time linear in one more than the live states, and each start a lookup
-     * in the memo.
+     * filters the walk. The first byte of a walk costs time linear in the states and each later one time linear in one
+     * more than the live states, and each start a lookup in the memo.
      * @tparam Iterator Random access iterator type.
      * @param simulator The token set the plan is for.
      * @param begin Iterator to the beginning of the input.

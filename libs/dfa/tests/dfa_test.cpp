@@ -5563,7 +5563,7 @@ TEST(Dfa_test, A_window_walk_copied_before_or_after_a_byte_goes_on_alone_and_one
 {
     // Over {aab} the walk over aa certifies at its start, and the one over aaba at 3. A copy made before the first byte
     // and one made after it each go on from the bytes read in storage of their own; a walk moved from holds no
-    // hypothesis, and the walk moved to goes on from the source's bytes and their count.
+    // hypothesis until it is reset, and the walk moved to goes on from the source's bytes and their count.
     const Simulator simulator{literal_tokens({{"aab", 1}})};
 
     Window_walk walk{simulator};
@@ -5603,4 +5603,17 @@ TEST(Dfa_test, A_window_walk_copied_before_or_after_a_byte_goes_on_alone_and_one
     taken_initial.step('a');
 
     EXPECT_EQ(taken_initial.certified(), std::optional<std::size_t>{0});
+
+    walk.step('a');
+
+    EXPECT_FALSE(walk.alive());
+
+    walk.reset();
+
+    EXPECT_TRUE(walk.alive());
+
+    walk.step('a');
+    walk.step('a');
+
+    EXPECT_EQ(walk.certified(), std::optional<std::size_t>{0});
 }

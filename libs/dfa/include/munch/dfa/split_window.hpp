@@ -74,18 +74,19 @@ inline constexpr std::size_t shortest_window_budget{1U << 20U};
  * one. These are the split-windows paper's three statuses, which decide the cloud's verdict, and a single state's
  * origin moves with its one hypothesis, so after every byte the walk holds exactly the verdict is_split_window()
  * reaches on the bytes read: certified when no state is blocked and one alone is single, at that state's origin. The
- * walk is built in time linear in the states, and a step reads each occupied state a fixed number of times and sorts
- * nothing, so one walk decides every window beginning where it began, of every length up to the bytes read, at a cost
- * linear in the states plus those bytes times one more than the live states, and is_split_window() is this walk read
- * after the window's last byte, or where its cloud empties, since a walk that empties stays empty, which no walk over a
- * factor of a completely tokenizable input does. A reset returns the walk to no bytes read in time linear in the
- * states, keeping its storage, so one walk serves every start a caller walks from.
+ * walk is built and reset in constant time, since the cloud before the first byte, every live state blocked, is left
+ * implicit, and the first step reads it off the simulator in time linear in the states; every later step reads each
+ * occupied state a fixed number of times, and none sorts, so one walk decides every window beginning where it began, of
+ * every length up to the bytes read, at a cost linear in the states plus those bytes times one more than the live
+ * states, and is_split_window() is this walk read after the window's last byte, or where its cloud empties, since a
+ * walk that empties stays empty, which no walk over a factor of a completely tokenizable input does. A reset returns
+ * the walk to no bytes read, keeping its storage, so one walk serves every start a caller walks from.
  *
- * The occupied states sit at the front of one array with room for every state, each entry holding the state, whether it
- * is blocked and a single state's origin. A step writes the next cloud at that front over the entries it has read,
- * since each state it reads moves to at most one, and a second array keeps where each state was last written, which
- * holds it in the next cloud exactly when that place lies in the part written and the entry there names it. On x86-64
- * the two take 20 bytes for every state.
+ * After the first byte the occupied states sit at the front of one array with room for every state, taken at the walk's
+ * first step, each entry holding the state, whether it is blocked and a single state's origin. A step writes the next
+ * cloud at that front over the entries it has read, since each state it reads moves to at most one, and a second array
+ * keeps where each state was last written, which holds it in the next cloud exactly when that place lies in the part
+ * written and the entry there names it. On x86-64 the two take 20 bytes for every state.
  */
 class Window_walk
 {
@@ -103,13 +104,15 @@ public:
     Window_walk(const Window_walk& other) = default;
 
     /**
-     * @brief Takes a walk's cloud and storage over, leaving the source with no hypothesis.
+     * @brief Takes a walk's cloud and storage over, leaving the source with no hypothesis, as a walk whose cloud
+     *        emptied, until it is reset.
      * @param other The walk to move from.
      */
     Window_walk(Window_walk&& other) noexcept;
 
     /**
-     * @brief Returns the walk to no bytes read, every live state blocked, as constructed, keeping its storage.
+     * @brief Returns the walk to no bytes read, every live state blocked, as constructed, in constant time, keeping its
+     *        storage.
      */
     void reset();
 
@@ -158,7 +161,18 @@ private:
     };
 
     /**
-     * @brief The number of bytes read, the origin of a token that begins at the next byte.
+     * @brief Reads the first byte into the cloud of every live state, blocked, taking the storage when the walk has
+     *        none.
+     *
+     * Each live state's hypothesis advances or dies as in step(), and a token begins at this byte wherever the initial
+     * state is live, since every live state is reachable from it and so some accepting state is live.
+     * @param byte The byte read.
+     */
+    void first_step(unsigned char byte);
+
+    /**
+     * @brief The number of bytes read, the origin of a token that begins at the next byte; a walk moved from holds
+     *        one, its cloud empty.
      */
     std::size_t read_{0};
 
@@ -168,12 +182,14 @@ private:
     const Simulator& simulator_;
 
     /**
-     * @brief Room for every state, the first count_ entries the states occupied after the bytes read.
+     * @brief Room for every state from the walk's first step on, the first count_ entries the states occupied after
+     *        the bytes read.
      */
     std::vector<Occupant> occupied_{};
 
     /**
-     * @brief The number of states occupied after the bytes read.
+     * @brief The number of states occupied after the bytes read, and zero before the first byte, where the cloud is
+     *        every live state, blocked, read off the simulator.
      */
     std::size_t count_{0};
 

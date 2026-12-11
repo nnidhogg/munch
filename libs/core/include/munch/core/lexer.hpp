@@ -526,8 +526,8 @@ public:
      * each walk found is remembered by the bytes it read, every walk that had all four bytes before it and, while those
      * come to at most the input's bytes, a walk nearer the input's end that certified or whose cloud emptied, so a
      * start whose bytes begin with a remembered spelling costs a lookup, and any other the walk's construction or
-     * reset, linear in the states, and at most four steps, each linear in one more than the live states. When neither
-     * certificate offers cuts, the single whole-input chunk results.
+     * reset, in constant time, and at most four steps, the first linear in the states and each later one linear in one
+     * more than the live states. When neither certificate offers cuts, the single whole-input chunk results.
      *
      * The window guarantee is conditional where the byte certificate's is not: a certified window pins the covering
      * token's origin at occurrences in completely tokenizable input, a property of the whole input rather than of

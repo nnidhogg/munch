@@ -290,14 +290,11 @@ void insert(States_t& states, const std::size_t state)
 
 } // namespace
 
-Window_walk::Window_walk(const Simulator& simulator)
-    : simulator_{simulator}, occupied_(simulator.state_count()), places_(simulator.state_count())
-{
-    reset();
-}
+Window_walk::Window_walk(const Simulator& simulator) : simulator_{simulator}
+{}
 
 Window_walk::Window_walk(Window_walk&& other) noexcept
-    : read_{other.read_}
+    : read_{std::exchange(other.read_, 1)}
     , simulator_{other.simulator_}
     , occupied_{std::move(other.occupied_)}
     , count_{std::exchange(other.count_, 0)}
@@ -306,31 +303,29 @@ Window_walk::Window_walk(Window_walk&& other) noexcept
 
 void Window_walk::reset()
 {
-    const auto is_live{[this](const std::size_t state) { return simulator_.is_live(state); }};
-
-    const auto states{std::views::iota(std::size_t{0}, simulator_.state_count())};
-
     count_ = 0;
-
-    // A blocked state's origin decides nothing, since a blocked entry stays blocked and certified() reads the origin of
-    // a single state alone, so each entry takes its state and its flag alone; the places the last walk left need no
-    // clearing, since a place counts only where the entry there names its state.
-    for (const auto state : states | std::views::filter(is_live))
-    {
-        auto& entry{occupied_[count_]};
-
-        entry.state = static_cast<std::uint32_t>(state);
-
-        entry.blocked = true;
-
-        ++count_;
-    }
 
     read_ = 0;
 }
 
 void Window_walk::step(const unsigned char byte)
 {
+    // Before the first byte the cloud is every live state, blocked, read off the simulator.
+    if (count_ == 0 && read_ == 0)
+    {
+        first_step(byte);
+
+        return;
+    }
+
+    // A cloud that empties stays empty, so the byte is only counted.
+    if (count_ == 0)
+    {
+        ++read_;
+
+        return;
+    }
+
     std::size_t written{0};
 
     // A hypothesis reaching a state another has reached, or arriving blocked, leaves it blocked. A state is in the part
@@ -362,18 +357,10 @@ void Window_walk::step(const unsigned char byte)
     // hypothesis accepts. The test runs on the cloud as it stands, ahead of the step.
     const auto accepting{std::ranges::any_of(cloud, is_accepting, &Occupant::state)};
 
-    // Reading from a non-re-entrant initial state begins a token at this byte, so the initial state's hypothesis takes
-    // this offset as its origin, as the fresh token does.
-    const auto renamed{!simulator_.init_reentrant()};
-
-    // Each state read moves to at most one, so the next cloud, written at its front, overwrites only entries read.
+    // Each state read moves to at most one, so the next cloud, written at its front, overwrites only entries read. A
+    // non-re-entrant initial state is entered by no live state, so after the first byte no hypothesis holds it.
     for (const auto [state, blocked, origin] : cloud)
     {
-        if (state == init && renamed)
-        {
-            continue;
-        }
-
         const auto to{simulator_.step(state, byte)};
 
         // A hypothesis that cannot consume the byte is an impossible history and is dropped, never restarted.
@@ -387,8 +374,7 @@ void Window_walk::step(const unsigned char byte)
         arrive({.state = target, .blocked = blocked, .origin = origin});
     }
 
-    // One fresh hypothesis wherever some hypothesis had just accepted, the only place a token can begin. The initial
-    // cloud holds an accepting live state whenever the initial state is live, so the rename needs no case of its own.
+    // One fresh hypothesis wherever some hypothesis had just accepted, the only place a token can begin.
     const auto fresh{accepting ? simulator_.step(init, byte) : std::nullopt};
 
     if (fresh && simulator_.is_live(*fresh))
@@ -403,14 +389,92 @@ void Window_walk::step(const unsigned char byte)
     ++read_;
 }
 
+void Window_walk::first_step(const unsigned char byte)
+{
+    // The storage is taken at a walk's first step and kept by every reset; the places the last walk left need no
+    // clearing, since a place counts only where the entry there names its state.
+    occupied_.resize(simulator_.state_count());
+
+    places_.resize(simulator_.state_count());
+
+    std::size_t written{0};
+
+    // A hypothesis reaching a state another has reached, or arriving blocked, leaves it blocked, as in step().
+    const auto arrive{[this, &written](const Occupant& arriving) {
+        auto& place{places_[arriving.state]};
+
+        if (place < written && occupied_[place].state == arriving.state)
+        {
+            occupied_[place].blocked = true;
+
+            return;
+        }
+
+        place = static_cast<std::uint32_t>(written);
+
+        occupied_[written] = arriving;
+
+        ++written;
+    }};
+
+    const auto states{std::views::iota(std::size_t{0}, simulator_.state_count())};
+
+    const auto init{simulator_.init_state()};
+
+    // Reading from a non-re-entrant initial state begins a token at this byte, so the initial state's hypothesis takes
+    // this offset as its origin, as the fresh token does.
+    const auto renamed{!simulator_.init_reentrant()};
+
+    for (const auto state : states)
+    {
+        if (!simulator_.is_live(state) || (state == init && renamed))
+        {
+            continue;
+        }
+
+        const auto to{simulator_.step(state, byte)};
+
+        if (!to || !simulator_.is_live(*to))
+        {
+            continue;
+        }
+
+        const auto target{static_cast<std::uint32_t>(*to)};
+
+        arrive({.state = target, .blocked = true, .origin = 0});
+    }
+
+    // Every live state is reachable from the initial state, so the cloud holds an accepting state exactly when the
+    // initial state is live, and the renamed hypothesis is the fresh one.
+    const auto fresh{simulator_.is_live(init) ? simulator_.step(init, byte) : std::nullopt};
+
+    if (fresh && simulator_.is_live(*fresh))
+    {
+        const auto target{static_cast<std::uint32_t>(*fresh)};
+
+        arrive({.state = target, .blocked = false, .origin = 0});
+    }
+
+    count_ = written;
+
+    read_ = 1;
+}
+
 bool Window_walk::alive() const noexcept
 {
+    // Before the first byte the cloud is every live state, nonempty exactly when the initial state is live.
+    if (read_ == 0)
+    {
+        return simulator_.is_live(simulator_.init_state());
+    }
+
     return count_ != 0;
 }
 
 std::optional<std::size_t> Window_walk::certified() const noexcept
 {
-    // No state blocked and one alone single: every occupied state is one or the other, so exactly one is occupied.
+    // No state blocked and one alone single: every occupied state is one or the other, so exactly one is occupied, and
+    // before the first byte none is, every live state blocked.
     if (count_ != 1)
     {
         return std::nullopt;

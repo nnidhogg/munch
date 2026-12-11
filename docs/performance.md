@@ -166,6 +166,17 @@ still without speculation, under the window certificate's completely-tokenizable
 exists, the refusal stands and the scan is sequential. The certification is built: `Lexer::is_split_point()` reports
 the certified bytes of a compiled token set, computed by those passes in the simulator's constructor.
 
+A window plan decides each start it tries that its memo does not answer by one walk of the cloud of hypotheses
+`is_split_window()` decides by, and before the first byte that cloud is every live state, blocked. The walk leaves it
+implicit, so building or resetting a walk takes constant time and its first step reads the live states off the simulator
+in one pass, where every reset wrote the cloud out in a pass over the states and the first step then searched it for an
+accepting state: over {aab, aabc, ccd, x^4096}, 4,104 states, a plan of (aabccdaab)^64 in eight chunks takes 4.18 µs
+under GCC 13.3.0 and 3.62 µs under Clang 19.1.1 where the written cloud took 7.13 µs and 6.09 µs, and 3.2.0 took 6.78 µs
+and 5.67 µs, medians of five runs. A step over an emptied cloud only counts the byte, and no later step tests for the
+initial state, which a non-re-entrant initial state leaves to the first: a walk read after every byte of a^65536 under
+the token aa takes 0.960 s and 0.619 s 2,000 times over where it took 1.025 s and 0.710 s, and one over a grammar of
+words, numbers and strings whose cloud empties early 0.143 s and 0.200 s where it took 0.566 s and 0.234 s.
+
 The threaded chunking is measured, and the prediction stated here held. The benchmark splits the input at the first
 certified point at or after each equal-division offset, runs one whole-input scan per chunk on its own thread, and first
 proves the eight-chunk token stream on each corpus and size identical to the serial one by an exact (kind, length)
