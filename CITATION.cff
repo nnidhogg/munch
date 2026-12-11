@@ -24,8 +24,8 @@ authors:
 repository-code: "https://github.com/nnidhogg/munch"
 url: "https://github.com/nnidhogg/munch"
 license: MIT
-version: 3.2.0
-date-released: "2026-11-22"
+version: 3.3.0
+date-released: "2026-12-11"
 doi: "10.5281/zenodo.21752996"
 references:
   - type: article
