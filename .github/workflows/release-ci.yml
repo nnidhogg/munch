@@ -88,7 +88,10 @@ jobs:
             --exclude '(.*/)?CMakeFiles/.*'
           )
 
-          gcovr --root .. --gcov-executable gcov --json --output coverage-${{ matrix.shard }}.json "${EXCLUDES[@]}"
+          # GCC gives every call that can throw a branch for the exception, which the tests seldom take, as when an
+          # allocation fails. Those branches are left out, so only the branches a line's code writes make it partial.
+          gcovr --root .. --gcov-executable gcov --exclude-throw-branches --json \
+                --output coverage-${{ matrix.shard }}.json "${EXCLUDES[@]}"
 
       - name: Keep the shard's coverage
         uses: actions/upload-artifact@v7
