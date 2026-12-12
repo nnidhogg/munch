@@ -7064,6 +7064,105 @@ TEST_F(Lexer_test, Window_planning_reads_elements_never_iterator_objects)
     expect_rejoined_equals_serial<Token_kind>(lexer, input, boundaries);
 }
 
+TEST_F(Lexer_test, Window_plans_through_a_checked_view_equal_the_reference_walk_on_every_input_of_two_to_six_letters)
+{
+    // Every element read through the view is read by std::string::at(), which checks its position. Over the one token
+    // aab, aabaab in three chunks aims at 2 and 4: the window ba certifies at 2 with origin 1 and the window ab at 4
+    // does not, so the plan cuts at 3 alone at each of the three budgets. Over the sixteen two-letter words of abcd no
+    // byte certifies, so every plan is a window plan, and every byte its walks read and its lookups compare is read
+    // through the iterator; every input of two to six letters, tokenizable or not, plans as the reference walk at three
+    // budgets.
+    const auto checked_view{[](const std::string& input) {
+        const auto checking{[&input](const std::size_t at) { return input.at(at); }};
+
+        const auto positions{std::views::iota(std::size_t{0}, input.size())};
+
+        return positions | std::views::transform(checking);
+    }};
+
+    const auto unrestricted{std::numeric_limits<std::size_t>::max()};
+
+    Builder repeated_builder{};
+
+    repeated_builder.add_token(text("aab"), 0U, 1);
+
+    const auto repeated_lexer{repeated_builder.build()};
+
+    const std::string repeated{"aabaab"};
+
+    const auto checked_repeated{checked_view(repeated)};
+
+    for (const auto longest : {2UZ, Window_planner::longest_window, unrestricted})
+    {
+        const auto planned{repeated_lexer.chunk_boundaries_with_window_budget(checked_repeated, 3, longest)};
+
+        EXPECT_EQ(planned, (std::vector<std::size_t>{0, 3, 6})) << longest;
+    }
+
+    constexpr std::string_view letters{"abcd"};
+
+    Builder builder{};
+
+    std::size_t token{0};
+
+    for (const auto first : letters)
+    {
+        for (const auto second : letters)
+        {
+            builder.add_token(text(std::string{first, second}), token, 1);
+
+            ++token;
+        }
+    }
+
+    const auto lexer{builder.build()};
+
+    ASSERT_FALSE(lexer.simulator().has_split_points());
+
+    constexpr std::size_t longest_input{6};
+
+    std::vector<std::string> inputs{""};
+
+    for (std::size_t at{0}; at < inputs.size(); ++at)
+    {
+        if (inputs[at].size() == longest_input)
+        {
+            continue;
+        }
+
+        for (const auto letter : letters)
+        {
+            inputs.push_back(inputs[at] + letter);
+        }
+    }
+
+    std::size_t plans{0};
+
+    for (const auto& input : inputs)
+    {
+        if (input.size() < Window_planner::shortest_window)
+        {
+            continue;
+        }
+
+        const auto checked{checked_view(input)};
+
+        for (const auto chunks : {2U, 3U})
+        {
+            for (const auto longest : {2UZ, Window_planner::longest_window, unrestricted})
+            {
+                const auto planned{lexer.chunk_boundaries_with_window_budget(checked, chunks, longest)};
+
+                EXPECT_EQ(planned, reference_window_walk(lexer, input, chunks, longest)) << input << ' ' << longest;
+
+                ++plans;
+            }
+        }
+    }
+
+    EXPECT_EQ(plans, 32736U);
+}
+
 TEST_F(Lexer_test, Every_entry_point_scans_std_byte_input_like_char_input)
 {
     enum class Token_kind : std::uint8_t

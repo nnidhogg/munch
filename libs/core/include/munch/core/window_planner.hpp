@@ -258,15 +258,21 @@ private:
     /**
      * @brief Reads one input element as the scanners read it, through unsigned char, so every byte-domain element type
      *        reads as the same byte.
+     *
+     * Every byte a walk reads, and every byte a lookup compares with a remembered spelling, is read here, so the
+     * iterator is taken by reference, since a libstdc++ debug-mode iterator registers each copy of itself with its
+     * container, and indexed by its own difference type, the index a random access iterator takes when it is const.
      * @tparam Iterator Random access iterator type.
      * @param begin Iterator to the beginning of the input.
      * @param at The element's position.
      * @return The element as a char.
      */
     template <common::concepts::Random_access_byte_iterator Iterator>
-    [[nodiscard]] static char byte(Iterator begin, const std::size_t at)
+    [[nodiscard]] static char byte(const Iterator& begin, const std::size_t at)
     {
-        const auto element{begin[static_cast<std::ptrdiff_t>(at)]};
+        const auto offset{static_cast<std::iter_difference_t<Iterator>>(at)};
+
+        const auto element{begin[offset]};
 
         const auto value{static_cast<unsigned char>(element)};
 
