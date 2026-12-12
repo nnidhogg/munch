@@ -165,8 +165,8 @@ struct Link
 }
 
 /**
- * @brief The search under way: the token automaton searched, the window certificate decided, how the search first
- *        reached each node, and the nodes reached and not yet expanded.
+ * @brief The search under way: the window certificate decided, how the search first reached each node, the nodes
+ *        reached and not yet expanded, and the token automaton searched.
  */
 class Search
 {
