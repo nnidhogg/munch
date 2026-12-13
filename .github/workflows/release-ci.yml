@@ -88,8 +88,8 @@ jobs:
             --exclude '(.*/)?CMakeFiles/.*'
           )
 
-          # GCC gives every call that can throw a branch for the exception, which the tests seldom take, as when an
-          # allocation fails. Those branches are left out, so only the branches a line's code writes make it partial.
+          # The branches gcov marks as exception edges are left out; the other branches GCC adds, as at a closing brace,
+          # stay.
           gcovr --root .. --gcov-executable gcov --exclude-throw-branches --json \
                 --output coverage-${{ matrix.shard }}.json "${EXCLUDES[@]}"
 
