@@ -8477,9 +8477,10 @@ TEST_F(Lexer_test, A_window_longer_than_a_machine_word_is_decided_like_a_short_o
     };
 
     // Tokens a and b, every byte a token. The windows ab and ba anchor the first byte of every run after the first, and
-    // a^n and b^n anchor every byte of a run from its n-th on. So only the first n - 1 bytes of the input can escape
-    // every anchor, and the anchor-free stretch is n - 1 for every n. The walk keeps no buffer of bytes, so a window of
-    // 70 bytes costs no more in kind than one of 3.
+    // a^n and b^n anchor every byte of a run from its n-th on. So the first run can leave its first n - 1 bytes
+    // unanchored and every later run at most the n - 2 after its first byte, and the anchor-free stretch is n - 1 for
+    // every n. The walk keeps no buffer of bytes and its prefixes are views of the windows, so a window of 1,024 bytes
+    // is decided like one of 3.
     Builder builder{};
 
     builder.add_token(text("a"), Token_kind::a, 1);
@@ -8487,7 +8488,7 @@ TEST_F(Lexer_test, A_window_longer_than_a_machine_word_is_decided_like_a_short_o
 
     const auto lexer{builder.build()};
 
-    for (const std::size_t width : {3U, 70U})
+    for (const std::size_t width : {3U, 70U, 1024U})
     {
         const std::string as(width, 'a');
 

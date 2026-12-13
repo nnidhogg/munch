@@ -102,8 +102,8 @@ public:
     /**
      * @brief Takes a certified inventory, checking it against the simulator it is for.
      *
-     * The walk keeps the inventory as its own copy and nothing else of what it is handed: the simulator comes back with
-     * decide(), so the walk owns nothing it could outlive.
+     * The walk borrows the inventory, which outlives it within the one anchor_free_span() call, and keeps nothing else
+     * of what it is handed: the simulator comes back with decide().
      * @param simulator The simulator the inventory was certified by.
      * @param inventory The certified windows and their origins.
      * @throws std::invalid_argument If a window is empty or uncertified at its stated origin.
@@ -347,9 +347,10 @@ private:
             const Graph& graph, const std::vector<bool>& finishing);
 
     /**
-     * @brief The certified windows and their origins, the walk's own copy, folded like the bytes read.
+     * @brief The certified windows and their origins, borrowed; every byte of a window folds to itself, so the windows
+     *        read as the folded bytes do.
      */
-    std::vector<std::pair<std::string, std::size_t>> inventory_{};
+    std::span<const Certified_pair> inventory_{};
 
     /**
      * @brief The most bytes any window runs past its origin, its width less one less the origin: how far back from its
@@ -364,9 +365,10 @@ private:
     std::array<char, Simulator::symbol_count> fold_{};
 
     /**
-     * @brief Every prefix of every window, the empty one first, which the nodes name by index.
+     * @brief Every prefix of every window, the empty one first, which the nodes name by index, each a view of the
+     *        window it begins.
      */
-    std::vector<std::string> prefixes_{};
+    std::vector<std::string_view> prefixes_{};
 
     /**
      * @brief The prefix tree's move from each prefix on each folded byte, computed as the walk first needs it.
@@ -375,6 +377,7 @@ private:
 };
 
 Span_walk::Span_walk(const Simulator& simulator, const std::span<const Certified_pair> inventory)
+    : inventory_{inventory}
 {
     std::set<char> present{};
 
@@ -389,8 +392,6 @@ Span_walk::Span_walk(const Simulator& simulator, const std::span<const Certified
         {
             throw std::invalid_argument{"anchor_free_span: a window is not certified at the stated origin"};
         }
-
-        inventory_.emplace_back(window, origin);
 
         const auto age{window.size() - 1 - origin};
 
@@ -414,9 +415,9 @@ Span_walk::Span_walk(const Simulator& simulator, const std::span<const Certified
         fold_[value] = stand_in && !present.contains(byte) ? *stand_in : byte;
     }
 
-    std::set<std::string> prefixes{std::string{}};
+    std::set<std::string_view> prefixes{std::string_view{}};
 
-    for (const auto& window : inventory_ | std::views::keys)
+    for (const auto& [window, origin] : inventory)
     {
         for (std::size_t length{1}; length <= window.size(); ++length)
         {
@@ -653,7 +654,9 @@ const Span_walk::Move& Span_walk::move(const std::uint32_t prefix, const unsigne
         return found_move;
     }
 
-    const auto seen{prefixes_[prefix] + fold_[byte]};
+    std::string seen{prefixes_[prefix]};
+
+    seen += fold_[byte];
 
     Move result{};
 
@@ -672,7 +675,7 @@ const Span_walk::Move& Span_walk::move(const std::uint32_t prefix, const unsigne
     // The longest suffix of what was read that begins a window: every window ending later passes through it.
     for (std::size_t drop{0}; drop <= seen.size(); ++drop)
     {
-        const auto suffix{seen.substr(drop)};
+        const auto suffix{std::string_view{seen}.substr(drop)};
 
         const auto at{std::ranges::lower_bound(prefixes_, suffix)};
 
