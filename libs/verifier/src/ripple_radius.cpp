@@ -9,7 +9,6 @@
 #include <iterator>
 #include <limits>
 #include <map>
-#include <numeric>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -382,18 +381,18 @@ struct Step
 };
 
 /**
- * @brief The longest paths inside the marked part of the graph: each node's longest distance from a source and the node
+ * @brief The longest paths in the live part of the graph: each node's longest distance from a source and the node
  *        before it on a path that attains it.
  */
 struct Longest
 {
     /**
-     * @brief The longest distance from a source, by node, zero outside the marked part.
+     * @brief The longest distance from a source, by node, zero at a source.
      */
     std::vector<std::size_t> depths{};
 
     /**
-     * @brief The node before each node on its longest path, none at a source or outside the marked part.
+     * @brief The node before each node on its longest path, none at a source.
      */
     std::vector<std::optional<Node_t>> arrivals{};
 };
@@ -1092,45 +1091,6 @@ void list_prefixes(Trie_t& trie)
 }
 
 /**
- * @brief Returns the nodes from which a path leads to the given ones, the given ones included.
- * @param predecessors The predecessors, the edges of each node to the nodes with a step into it.
- * @param reached Whether each node is given, by node.
- * @return Whether each node leads to a given one, by node.
- */
-[[nodiscard]] std::vector<bool> leading_to(const Edges& predecessors, std::vector<bool> reached)
-{
-    std::vector<std::size_t> frontier{};
-
-    for (std::size_t node{0}; node < reached.size(); ++node)
-    {
-        if (reached[node])
-        {
-            frontier.push_back(node);
-        }
-    }
-
-    while (!frontier.empty())
-    {
-        const auto node{frontier.back()};
-
-        frontier.pop_back();
-
-        for (const auto predecessor : edges_of(predecessors, node))
-        {
-            if (reached[predecessor])
-            {
-                continue;
-            }
-
-            reached[predecessor] = true;
-            frontier.push_back(predecessor);
-        }
-    }
-
-    return reached;
-}
-
-/**
  * @brief The live part of an explored overlap graph, the nodes leading to a node ending both copies, numbered in the
  *        order a breadth-first search from the sources finds them: the spelling of every token, the pair each node
  *        reads as, the nodes ending both copies, and each node's steps to live nodes in the order found.
@@ -1156,47 +1116,34 @@ public:
 
 private:
     /**
-     * @brief Returns every node's predecessors, the nodes with a step into it, as the edges of each node to them.
-     * @return The predecessors.
-     */
-    [[nodiscard]] Edges predecessors_of() const;
-
-    /**
-     * @brief Returns the nodes with a marked step, every step of the live part reaching a live node.
-     * @return Whether each node has such a step, by node.
-     */
-    [[nodiscard]] std::vector<bool> marking() const;
-
-    /**
-     * @brief Returns whether the step into a node is marked, the two copies' tokens covering the byte read differing in
-     *        offset or length, every step into a node reading the byte both copies have read last.
-     * @param node The node, not a source.
-     * @return True when the step is marked.
-     */
-    [[nodiscard]] bool is_marked(std::size_t node) const;
-
-    /**
-     * @brief Returns the longest paths from the sources inside the marked part, the nodes leading to a marked step,
-     *        which is acyclic without an effective self-pair, taken in topological order.
-     * @param marked_part Whether each node is in the marked part, by node.
+     * @brief Returns the longest paths from the sources in the live part, taken in topological order.
+     *
+     * Every step of the explored graph is marked, since the two copies' offsets in their tokens differ at every pair
+     * the exploration reaches. At a source the first copy has read nothing and the second the whole prepended symbol,
+     * at least one byte. A pair ending both copies has no step, and any other has a copy inside its token: a step on
+     * which neither copy begins a token advances both offsets by one, and one on which a copy at a token end begins a
+     * token puts that copy at one and the other, inside a token of which it has read at least one byte, at two or more.
+     * So the step into every pair reads its byte at two different offsets, the live part less its pairs ending both
+     * copies is the marked part, and the live part is acyclic without an effective self-pair. Since the pairs ending
+     * both copies have no step, taking them in the topological order as well leaves the order of the others as it was,
+     * and with it every longest distance and node before it that a step reads.
      * @return Each node's longest distance and the node before it on a path attaining it.
      */
-    [[nodiscard]] Longest longest_paths(const std::vector<bool>& marked_part) const;
+    [[nodiscard]] Longest longest_paths() const;
 
     /**
-     * @brief Returns the marked steps from the marked part that attain the radius, one past the longest distance to the
-     *        step, and the mirrored constant, that less the step's offset in the base copy's token, each the first to
-     *        attain its value, the nodes taken in order and each node's steps in the order found.
-     * @param marked_part Whether each node is in the marked part, by node.
-     * @param longest The longest paths inside the marked part.
+     * @brief Returns the steps that attain the radius, one past the longest distance to the step, and the mirrored
+     *        constant, that less the step's offset in the base copy's token, each the first to attain its value, the
+     *        nodes taken in order and each node's steps in the order found.
+     * @param longest The longest paths in the live part.
      * @return The step attaining the radius and the one attaining the mirrored constant.
      */
-    [[nodiscard]] std::pair<Best, Best> best_steps(const std::vector<bool>& marked_part, const Longest& longest) const;
+    [[nodiscard]] std::pair<Best, Best> best_steps(const Longest& longest) const;
 
     /**
-     * @brief Returns the prepended input a marked step attains its value on: the prepended symbol of the source the
-     *        longest path to the step begins at, and the bytes of that path, the step and a shortest completion.
-     * @param longest The longest paths inside the marked part.
+     * @brief Returns the prepended input a step attains its value on: the prepended symbol of the source the longest
+     *        path to the step begins at, and the bytes of that path, the step and a shortest completion.
+     * @param longest The longest paths in the live part.
      * @param best The step attaining the value.
      * @return The prepended input, none when no step attains a value.
      */
@@ -1247,15 +1194,9 @@ Live_part::Live_part(
 
 Finite_ripple Live_part::ripple() const
 {
-    const auto predecessors{predecessors_of()};
+    const auto longest{longest_paths()};
 
-    const auto marked{marking()};
-
-    const auto marked_part{leading_to(predecessors, marked)};
-
-    const auto longest{longest_paths(marked_part)};
-
-    const auto [radius, mirrored]{best_steps(marked_part, longest)};
+    const auto [radius, mirrored]{best_steps(longest)};
 
     auto radius_witness{witness(longest, radius)};
 
@@ -1267,65 +1208,7 @@ Finite_ripple Live_part::ripple() const
             .mirrored_witness = std::move(mirrored_witness)};
 }
 
-Edges Live_part::predecessors_of() const
-{
-    const auto node_count{pairs_.size()};
-
-    std::vector<std::size_t> firsts(node_count + 1, 0);
-
-    for (std::size_t node{0}; node < node_count; ++node)
-    {
-        for (const auto target : edges_of(steps_, node))
-        {
-            ++firsts[target + 1];
-        }
-    }
-
-    std::partial_sum(firsts.cbegin(), firsts.cend(), firsts.begin());
-
-    auto filled{firsts};
-
-    std::vector<Node_t> ends(steps_.ends.size());
-
-    for (Node_t node{0}; node < node_count; ++node)
-    {
-        for (const auto target : edges_of(steps_, node))
-        {
-            ends[filled[target]] = node;
-            ++filled[target];
-        }
-    }
-
-    return {.firsts = std::move(firsts), .ends = std::move(ends)};
-}
-
-std::vector<bool> Live_part::marking() const
-{
-    const auto node_count{pairs_.size()};
-
-    std::vector<bool> marks(node_count, false);
-
-    const auto marked{[this](const std::size_t target) { return is_marked(target); }};
-
-    for (std::size_t node{0}; node < node_count; ++node)
-    {
-        marks[node] = std::ranges::any_of(edges_of(steps_, node), marked);
-    }
-
-    return marks;
-}
-
-bool Live_part::is_marked(const std::size_t node) const
-{
-    const auto& [base, prepended]{pairs_[node]};
-
-    const auto base_length{spellings_[base.token].size()};
-    const auto prepended_length{spellings_[prepended.token].size()};
-
-    return base.read != prepended.read || base_length != prepended_length;
-}
-
-Longest Live_part::longest_paths(const std::vector<bool>& marked_part) const
+Longest Live_part::longest_paths() const
 {
     const auto node_count{pairs_.size()};
 
@@ -1335,11 +1218,6 @@ Longest Live_part::longest_paths(const std::vector<bool>& marked_part) const
     {
         for (const auto target : edges_of(steps_, node))
         {
-            if (!marked_part[node] || !marked_part[target])
-            {
-                continue;
-            }
-
             ++incoming[target];
         }
     }
@@ -1349,7 +1227,7 @@ Longest Live_part::longest_paths(const std::vector<bool>& marked_part) const
 
     for (Node_t node{0}; node < node_count; ++node)
     {
-        if (marked_part[node] && pairs_[node].base.token == no_token)
+        if (pairs_[node].base.token == no_token)
         {
             ready.push_back(node);
         }
@@ -1365,11 +1243,6 @@ Longest Live_part::longest_paths(const std::vector<bool>& marked_part) const
 
         for (const auto target : edges_of(steps_, node))
         {
-            if (!marked_part[target])
-            {
-                continue;
-            }
-
             if (longest.depths[node] + 1 > longest.depths[target])
             {
                 longest.depths[target] = longest.depths[node] + 1;
@@ -1388,25 +1261,15 @@ Longest Live_part::longest_paths(const std::vector<bool>& marked_part) const
     return longest;
 }
 
-std::pair<Best, Best> Live_part::best_steps(const std::vector<bool>& marked_part, const Longest& longest) const
+std::pair<Best, Best> Live_part::best_steps(const Longest& longest) const
 {
     Best radius{};
     Best mirrored{};
 
     for (Node_t node{0}; node < pairs_.size(); ++node)
     {
-        if (!marked_part[node])
-        {
-            continue;
-        }
-
         for (const auto target : edges_of(steps_, node))
         {
-            if (!is_marked(target))
-            {
-                continue;
-            }
-
             const auto reach{longest.depths[node] + 1};
 
             // The byte's offset in the base copy's token, which the base copy has read up to it.
@@ -1705,11 +1568,10 @@ private:
      *        reaches a live node, and keeping a live node with its steps to live nodes.
      *
      * Every node the node's steps reach has been left, and so decided, except a node still on the path, and a step to
-     * such a node closes a cycle. No node of a cycle is live. Every step of a cycle is marked, since a step that is not
-     * leaves the two copies at one offset in tokens of one length, from where they read on together until both tokens
-     * end, at a leaf, or one cannot read. A live node of a cycle would therefore put the whole cycle in the marked
-     * part, which is acyclic without an effective self-pair. So a step to a node on the path reaches no live node, and
-     * a node none of whose steps reaches a node found live is not live.
+     * such a node closes a cycle. No node of a cycle is live. Every step is marked, as Live_part::longest_paths()
+     * shows, so a live node of a cycle would put the whole cycle in the marked part, which is acyclic without an
+     * effective self-pair. So a step to a node on the path reaches no live node, and a node none of whose steps reaches
+     * a node found live is not live.
      * @param node The node left.
      * @param steps The node's steps, the nodes they reach in the order found.
      */

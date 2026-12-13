@@ -262,7 +262,8 @@ struct Full_product
 
 /**
  * @brief The size of the stopped graph some sources reach in the full product, no step followed out of a node ending
- *        both copies: its nodes, its steps, and its live steps, those into a node that leads to one ending both copies.
+ *        both copies: its nodes, its steps, its live steps, those into a node that leads to one ending both copies, and
+ *        its unmarked steps.
  */
 struct Stopped_count
 {
@@ -280,6 +281,11 @@ struct Stopped_count
      * @brief The steps into a node that leads to a node ending both copies.
      */
     std::size_t live_steps{};
+
+    /**
+     * @brief The steps whose two copies' tokens covering the byte read agree in offset and length.
+     */
+    std::size_t unmarked_steps{};
 };
 
 /**
@@ -1392,7 +1398,7 @@ std::optional<Finite_ripple> product_decision(const Full_product& product)
  *        that does not end both copies followed by each of its steps.
  * @param product The full product.
  * @param sources Whether each node is a source the graph is explored from, by node.
- * @return The nodes, the steps and the live steps.
+ * @return The nodes, the steps, the live steps and the unmarked steps.
  */
 Stopped_count stopped_count(const Full_product& product, const std::vector<bool>& sources)
 {
@@ -1430,6 +1436,11 @@ Stopped_count stopped_count(const Full_product& product, const std::vector<bool>
             if (live[target])
             {
                 ++count.live_steps;
+            }
+
+            if (!marked)
+            {
+                ++count.unmarked_steps;
             }
 
             if (!seen[target])
@@ -2453,11 +2464,12 @@ TEST(Ripple_radius_test, The_family_of_4m_merges_has_cubic_stopped_steps_under_a
             sources_of_a[node] = !base.token && product.tokens[*token].substr(0, read) == "a";
         }
 
-        const auto [nodes, steps, live_steps]{stopped_count(product, sources_of_a)};
+        const auto [nodes, steps, live_steps, unmarked_steps]{stopped_count(product, sources_of_a)};
 
         EXPECT_EQ(nodes, 2 * m * m + 7 * m + 1) << context;
         EXPECT_EQ(steps, m * m * m + 2 * m * m + 4 * m) << context;
         EXPECT_EQ(live_steps, 2 * m * m + 4 * m) << context;
+        EXPECT_EQ(unmarked_steps, 0U) << context;
     }
 }
 
@@ -2478,9 +2490,10 @@ TEST(Ripple_radius_test, The_family_of_4m_merges_is_explored_in_its_cubic_stoppe
             sources[node] = !product.pairs[node].base.token;
         }
 
-        const auto [nodes, steps, live_steps]{stopped_count(product, sources)};
+        const auto [nodes, steps, live_steps, unmarked_steps]{stopped_count(product, sources)};
 
         EXPECT_EQ(steps, m * m * m + 3 * m * m + 7 * m) << context;
+        EXPECT_EQ(unmarked_steps, 0U) << context;
         EXPECT_EQ(overlap_graph_steps(merges, Overlap_graph::stopped), steps) << context;
         EXPECT_EQ(overlap_graph_steps(merges, Overlap_graph::live), 3 * m * m + 8 * m) << context;
     }
@@ -2509,8 +2522,11 @@ TEST(Ripple_radius_test,
     }
 }
 
-TEST(Ripple_radius_test, Every_enumerated_and_random_table_keeps_the_live_steps_of_its_stopped_graph_quadratic)
+TEST(Ripple_radius_test,
+     Every_enumerated_and_random_table_marks_every_step_of_its_stopped_graph_and_keeps_its_live_steps_quadratic)
 {
+    // At a source the base copy has read nothing and the other copy the whole prepended byte, and every step keeps
+    // their offsets apart, so every step the sources reach before the copies end a token together is marked.
     std::vector<std::vector<Merge>> tables{};
 
     const std::vector<std::pair<std::vector<std::string>, std::size_t>> universes{
@@ -2550,13 +2566,53 @@ TEST(Ripple_radius_test, Every_enumerated_and_random_table_keeps_the_live_steps_
             sources[node] = !product.pairs[node].base.token;
         }
 
-        const auto [nodes, steps, live_steps]{stopped_count(product, sources)};
+        const auto [nodes, steps, live_steps, unmarked_steps]{stopped_count(product, sources)};
 
         EXPECT_LE(live_steps, quadratic_count(product.tokens)) << table_text(merges);
+        EXPECT_EQ(unmarked_steps, 0U) << table_text(merges);
 
         largest = std::max(largest, live_steps);
     }
 
     EXPECT_EQ(tables.size(), 13303U + draws);
     EXPECT_EQ(largest, 157U);
+}
+
+TEST(Ripple_radius_test, Over_characters_of_one_to_four_bytes_every_step_of_a_random_tables_stopped_graph_is_marked)
+{
+    // The copy that read the prepended character has read all its bytes, one to four, so the two copies' offsets differ
+    // at every source and stay apart on every step, whatever the character's length.
+    std::mt19937 sequence{0x5EEDU};
+
+    std::uniform_int_distribution<std::size_t> count{5, 12};
+
+    constexpr std::string_view alphabet{"aé中😀"};
+
+    const auto characters{characters_of(alphabet)};
+
+    std::size_t all_steps{0};
+
+    constexpr std::size_t draws{300};
+
+    for (std::size_t drawn{0}; drawn < draws; ++drawn)
+    {
+        const auto merges{random_table(sequence, characters, count(sequence))};
+
+        const auto product{full_product(merges, Reading::characters, alphabet_symbols(Reading::characters, alphabet))};
+
+        std::vector<bool> sources(product.pairs.size(), false);
+
+        for (std::size_t node{0}; node < product.pairs.size(); ++node)
+        {
+            sources[node] = !product.pairs[node].base.token;
+        }
+
+        const auto [nodes, steps, live_steps, unmarked_steps]{stopped_count(product, sources)};
+
+        EXPECT_EQ(unmarked_steps, 0U) << table_text(merges);
+
+        all_steps += steps;
+    }
+
+    EXPECT_GT(all_steps, draws);
 }

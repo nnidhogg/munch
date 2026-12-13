@@ -177,21 +177,22 @@ inline constexpr std::size_t ripple_radius_adjacency_budget{std::size_t{1} << 32
  * fewer than 2 V S steps of the traces; past the budget each is read off the traces whenever it is asked, in at most
  * 2 L - 1. The exploration is depth-first. It holds the steps of the pairs on its path, decides a pair live, one
  * leading to a pair ending both copies, when the last of its steps is followed, and stores the steps between live pairs
- * alone: a step back to a pair on the path closes a cycle, every step of a cycle is marked, and a live pair on one
- * would make the marked part cyclic, so every pair a live pair steps to is decided before it. The live pairs are then
- * numbered in the order a breadth-first search from the sources finds them, which is their order in such a search of
- * the whole graph, every pair with a step into a live pair being live, and the first step in that order to attain each
- * constant gives its attaining input. With the pairs held in blocks of one fixed size, so that growing them copies one
- * block at most, each step's pair interned in a hash table of node numbers at most half full and the choices beside
- * each position kept in a hash map, the live graph is explored in O(S^2) space and the stopped graph in O(S^2 + V^2 S),
- * and in that expected time with the tables or L times it reading the traces, the hash lookups taking constant time on
- * average. A pair holds each copy's token number and the bytes it has read in 32 bits, for a table of fewer than 2^32
- * tokens, the symbols and the merges together, each shorter than 2^32 bytes, and a node's number in 32 bits, the graph
- * refused past 2^32 - 1 nodes. S and V are at most twice the table's size T, the lengths of its merges' parts summed.
- * The whole call takes space O(T + S^2) and expected time O(T + S^2) with the tables, quadratic in T, or O(T + L S^2)
- * reading the traces, quadratic in T over tokens of bounded length and cubic at worst; over the stopped graph it takes
- * space O(T + S^2 + V^2 S) and expected time O(T + S^2 + V^2 S) with the tables or O(T + L (S^2 + V^2 S)) reading the
- * traces.
+ * alone: a step back to a pair on the path closes a cycle, every step is marked, since the two copies' offsets in their
+ * tokens differ at every pair the exploration reaches, and a live pair on a cycle would make the marked part cyclic, so
+ * every pair a live pair steps to is decided before it. The live pairs are then numbered in the order a breadth-first
+ * search from the sources finds them, which is their order in such a search of the whole graph, every pair with a step
+ * into a live pair being live, the longest paths are taken over the live pairs themselves, the marked part with the
+ * pairs ending both copies, and the first step in that order to attain each constant gives its attaining input. With
+ * the pairs held in blocks of one fixed size, so that growing them copies one block at most, each step's pair interned
+ * in a hash table of node numbers at most half full and the choices beside each position kept in a hash map, the live
+ * graph is explored in O(S^2) space and the stopped graph in O(S^2 + V^2 S), and in that expected time with the tables
+ * or L times it reading the traces, the hash lookups taking constant time on average. A pair holds each copy's token
+ * number and the bytes it has read in 32 bits, for a table of fewer than 2^32 tokens, the symbols and the merges
+ * together, each shorter than 2^32 bytes, and a node's number in 32 bits, the graph refused past 2^32 - 1 nodes. S and
+ * V are at most twice the table's size T, the lengths of its merges' parts summed. The whole call takes space
+ * O(T + S^2) and expected time O(T + S^2) with the tables, quadratic in T, or O(T + L S^2) reading the traces,
+ * quadratic in T over tokens of bounded length and cubic at worst; over the stopped graph it takes space
+ * O(T + S^2 + V^2 S) and expected time O(T + S^2 + V^2 S) with the tables or O(T + L (S^2 + V^2 S)) reading the traces.
  *
  * The two parts of a useful merge differ, so its pass joins every occurrence of them, and it moves the first byte from
  * which the encodings of x and of ax agree by at most the length of its right part: the radius is at most the total
