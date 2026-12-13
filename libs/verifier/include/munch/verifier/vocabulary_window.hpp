@@ -106,14 +106,15 @@ inline constexpr std::size_t shortest_vocabulary_window_budget{1U << 20U};
  * ascending, until one state is left; it then extends that state to a token along its first children. The word read is
  * a Merged_window of at most (N - 1)(K - 1)^2 + 2K - 1 symbols, not necessarily shortest, and a search that exhausts
  * leaves an Unmerged_pair, which no word merges, so that no window exists. With s symbols the check that no step fails
- * takes s N steps, reading K symbols from every state N K, the searches O(s N K^2) and reading the words found
- * O(N K^3). A nonempty vocabulary whose scanner can fail is refused, since merging is not the criterion there: over the
- * one token abc the states a and ab never merge, yet a is a window at origin 0. The refusal is the first Failing_step,
- * the token prefixes taken by length and then by spelling and the symbols ascending, so the prefix and the symbol spell
- * one of the shortest inputs that begin no completely tokenizable input. Read over the bytes, a vocabulary holding a
- * character beyond ASCII can fail, at a continuation byte, which begins no token, among others; the overload over an
- * alphabet of characters reads no continuation byte alone, and decides such a vocabulary when its scanner over the
- * characters never fails. An empty vocabulary has no window, and the answer is an Unmerged_pair of two empty spellings.
+ * takes at most s N steps, reading K symbols from every state at most N K, the searches O(s N K^2) and reading the
+ * words found O(N K^3). A nonempty vocabulary whose scanner can fail is refused, since merging is not the criterion
+ * there: over the one token abc the states a and ab never merge, yet a is a window at origin 0. The refusal is the
+ * first Failing_step, the token prefixes taken by length and then by spelling and the symbols ascending, so the prefix
+ * and the symbol spell one of the shortest inputs that begin no completely tokenizable input. Read over the bytes, a
+ * vocabulary holding a character beyond ASCII can fail, at a continuation byte, which begins no token, among others;
+ * the overload over an alphabet of characters reads no continuation byte alone, and decides such a vocabulary when its
+ * scanner over the characters never fails. An empty vocabulary has no window, and the answer is an Unmerged_pair of two
+ * empty spellings.
  * @param tokens The tokens, each spelled by its bytes, nonempty and each once.
  * @return A window with its origin, a pair that no word merges, the pair of two empty spellings for an empty
  *         vocabulary, or the scanner's first failing step.

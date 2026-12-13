@@ -918,6 +918,55 @@ TEST(Vocabulary_window_test, A_character_of_four_bytes_is_one_symbol_so_the_sole
     EXPECT_EQ(origin, 0U);
 }
 
+TEST(Vocabulary_window_test, Over_0_1_and_a_run_of_n_zeroes_the_merged_window_is_the_run_and_then_1_at_origin_n)
+{
+    // The merging decision first reads n copies of 0 from every state, a run whose steps leave the states as they were
+    // after the first few, and the rest of the run is not stepped. It gives the n zeroes and then 1, at origin n, and
+    // the search gives 1 at origin 0, each certified by the trie chain, up to a run of 256.
+    for (const std::size_t run : {2U, 3U, 4U, 5U, 8U, 13U, 64U, 256U})
+    {
+        const std::vector<std::string> tokens{"0", "1", std::string(run, '0')};
+
+        const auto chain{trie_chain(tokens, tokens)};
+
+        const auto merged{std::string(run, '0') + "1"};
+
+        EXPECT_EQ(answer_of(vocabulary_window(tokens, "01")), std::format("merged {} {}", merged, run)) << run;
+        EXPECT_FALSE(miscovering(chain, merged, run)) << run;
+
+        const auto [outcome, window, origin]{shortest_vocabulary_window(tokens, "01")};
+
+        EXPECT_EQ(outcome, Outcome_t::found) << run;
+        EXPECT_EQ(window, "1") << run;
+        EXPECT_EQ(origin, 0U) << run;
+        EXPECT_FALSE(miscovering(chain, window, origin)) << run;
+    }
+}
+
+TEST(Vocabulary_window_test, Over_257_characters_a_step_on_the_last_is_taken_so_the_sole_token_of_it_is_its_window)
+{
+    // The characters U+0100 to U+0200 are the symbols 0 to 256 in the alphabet's order, and a word's first step is
+    // taken whatever its symbol: the search finds the sole token of the last at its second node, after the start.
+    std::string alphabet{};
+
+    for (char32_t character{0x100}; character <= 0x200; ++character)
+    {
+        const auto lead{static_cast<char>(0xC0U | (character >> 6U))};
+        const auto continuation{static_cast<char>(0x80U | (character & 0x3FU))};
+
+        alphabet += lead;
+        alphabet += continuation;
+    }
+
+    const std::vector<std::string> tokens{"Ȁ"};
+
+    const auto [outcome, window, origin]{shortest_vocabulary_window(tokens, alphabet, 2)};
+
+    EXPECT_EQ(outcome, Outcome_t::found);
+    EXPECT_EQ(window, "Ȁ");
+    EXPECT_EQ(origin, 0U);
+}
+
 TEST(Vocabulary_window_test, Each_node_bound_is_the_smaller_on_a_vocabulary_of_its_own_and_the_search_stays_within_both)
 {
     // The 26 letters with aaa: the bound by words is 735 and the bound by longest states 90.

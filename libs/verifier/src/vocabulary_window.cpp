@@ -280,6 +280,10 @@ public:
 
     /**
      * @brief Returns the image of a set of states under a word: the state each enters, the failing scans dropped.
+     *
+     * The image of a set under a symbol depends on the set alone, so a step that leaves the states as they were, in
+     * their order, leaves them so on every remaining step in that run, and the rest of the run is not stepped; the
+     * states given need not be ascending, as every image is, so the first step can keep the set and change its order.
      * @param states The states.
      * @param word The word, as symbols.
      * @return The states entered, ascending and each once.
@@ -650,8 +654,16 @@ std::vector<Node_t> Scanner::image(const std::span<const Node_t> states, const s
 {
     std::vector<Node_t> entered{states.begin(), states.end()};
 
+    // The symbol of the last step taken, when that step left the states as they were.
+    std::optional<Symbol_t> settled{};
+
     for (const auto symbol : word)
     {
+        if (settled == symbol)
+        {
+            continue;
+        }
+
         std::vector<Node_t> next{};
 
         for (const auto state : entered)
@@ -667,6 +679,8 @@ std::vector<Node_t> Scanner::image(const std::span<const Node_t> states, const s
         const auto repeated{std::ranges::unique(next)};
 
         next.erase(repeated.begin(), repeated.end());
+
+        settled = next == entered ? std::optional{symbol} : std::nullopt;
 
         entered = std::move(next);
     }
