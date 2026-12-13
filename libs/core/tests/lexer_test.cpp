@@ -4959,8 +4959,7 @@ TEST_F(Lexer_test, Window_length_order_decides_the_cut_when_the_shortest_refuses
 
     EXPECT_EQ(plan, (std::vector<std::size_t>{0, 8, micro.size()}));
 
-    // A target whose end-touching windows still fit before the input's end: the barren shortcut may refuse only floors
-    // past the last occurrence, so this cut is kept.
+    // A target whose end-touching windows still fit before the input's end, so this cut is kept.
     const std::string tight{" <@; "};
 
     const auto tight_plan{lexer.chunk_boundaries_with_windows(tight, 2)};
@@ -4979,8 +4978,8 @@ TEST_F(Lexer_test, Window_length_order_decides_the_cut_when_the_shortest_refuses
 
     EXPECT_EQ(wrap_plan, (std::vector<std::size_t>{0, 4, wrap.size()}));
 
-    // A later target landing exactly on the last recorded occurrence: the barren cache holds the offset one past it, so
-    // the occurrence itself stays a candidate and the cut it certifies is kept.
+    // A later target landing exactly on the last occurrence: the occurrence itself stays a candidate and the cut it
+    // certifies is kept.
     const std::string edge{"qx;b ;a;@ x  q@"};
 
     const auto edge_plan{lexer.chunk_boundaries_with_windows(edge, 6)};
@@ -4988,6 +4987,68 @@ TEST_F(Lexer_test, Window_length_order_decides_the_cut_when_the_shortest_refuses
     EXPECT_EQ(edge_plan, reference_window_walk(lexer, edge, 6));
 
     EXPECT_EQ(edge_plan, (std::vector<std::size_t>{0, 3, 6, 8, edge.size()}));
+}
+
+TEST_F(Lexer_test, A_core_planner_asked_again_after_a_refusal_cuts_as_a_fresh_planner_at_every_floor)
+{
+    enum class Token_kind : std::uint8_t
+    {
+        identifier,
+        region,
+        whitespace,
+        operator_symbol
+    };
+
+    Builder builder{};
+
+    builder.add_token(identifier_regex(), Token_kind::identifier, 2);
+    builder.add_token(
+            concat(text("<@"), kleene(any_of(Set::all() - Set{';'})), text(";"), kleene(any_of(Set{'x'}))),
+            Token_kind::region, 1);
+    builder.add_token(plus(any_of(Set::whitespace() + '\n')), Token_kind::whitespace, 1);
+
+    for (const std::string_view op : {";", "<", "@"})
+    {
+        builder.add_token(text(op), Token_kind::operator_symbol, 3);
+    }
+
+    const auto lexer{builder.build()};
+
+    ASSERT_EQ(lexer.mandatory_core(), ";");
+
+    ASSERT_TRUE(certifies_no_byte(lexer));
+
+    // Every search scans for the core from its own floor, so one planner asked at every floor, from the last down and
+    // then up again, refusing at some floors and cutting at others, answers as a fresh planner at each.
+    const std::string input{"qx;b ;a;@ x  q@ plain words with no closer"};
+
+    std::vector<std::size_t> floors(input.size());
+
+    std::iota(floors.begin(), floors.end(), std::size_t{0});
+
+    auto asked{floors};
+
+    std::ranges::reverse(asked);
+
+    asked.insert(asked.end(), floors.begin(), floors.end());
+
+    Window_planner planner{};
+
+    std::size_t refusals{0};
+
+    for (const auto floor : asked)
+    {
+        Window_planner fresh{};
+
+        const auto cut{planner.cut(lexer.simulator(), input.begin(), input.size(), floor)};
+
+        EXPECT_EQ(cut, fresh.cut(lexer.simulator(), input.begin(), input.size(), floor)) << floor;
+
+        refusals += cut ? 0 : 1;
+    }
+
+    EXPECT_GT(refusals, 0U);
+    EXPECT_LT(refusals, asked.size());
 }
 
 TEST_F(Lexer_test, A_window_budget_of_five_finds_a_core_window_the_default_of_four_misses)

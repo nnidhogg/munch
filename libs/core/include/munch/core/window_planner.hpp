@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <functional>
 #include <iterator>
-#include <limits>
 #include <map>
 #include <optional>
 #include <ranges>
@@ -25,18 +24,19 @@ namespace munch::core
  *        input a certified split window first licenses a cut.
  *
  * One planner lives for one plan, over one input and one token set, and holds that plan's state alone, the window
- * budget, the memo and the barren offset; the token set, the input and any walk a caller lends are handed in with each
- * question, so the planner owns nothing it could outlive. From each start it tries, it reads one dfa::Window_walk byte
- * by byte, which decides the window lengths at that start in one pass, ascending until the first certifies, and it
- * remembers what each walk found by the bytes the walk read, every walk that had the whole budget before it and, while
- * those come to at most the input's bytes, a walk nearer the input's end that certified or whose cloud emptied, so a
- * start whose bytes begin with a remembered spelling costs a lookup and leaves the walk unread, and a walk the input's
- * end cut short alive is not remembered, so its spelling is walked again unless a remembered spelling begins it; and
- * when the token set proved a mandatory core it searches only where the core occurs, tightening the barren offset
- * across calls so that targets falling in a tail already proved occurrence-free refuse without rescanning it. Since the
- * memo is a fact about the token set and the barren offset one about the input scanned for its core, a planner asked
- * about another token set, or about another input once a scan has tightened the barren offset, can answer wrongly. Byte
- * certificates are not its business: the callers decide when windows are consulted at all.
+ * budget and the memo; the token set, the input and any walk a caller lends are handed in with each question, so the
+ * planner owns nothing it could outlive. From each start it tries, it reads one dfa::Window_walk byte by byte, which
+ * decides the window lengths at that start in one pass, ascending until the first certifies, and it remembers what each
+ * walk found by the bytes the walk read, every walk that had the whole budget before it and, while those come to at
+ * most the input's bytes, a walk nearer the input's end that certified or whose cloud emptied, so a start whose bytes
+ * begin with a remembered spelling costs a lookup and leaves the walk unread, and a walk the input's end cut short
+ * alive is not remembered, so its spelling is walked again unless a remembered spelling begins it; and when the token
+ * set proved a mandatory core cut() searches only where the core occurs, scanning for the core from each call's floor,
+ * so when the budget holds the core and one byte more, a cut() asked again from a floor past the core's last occurrence
+ * compares the core again at every position from that floor where the whole core fits, as any cut() from that floor
+ * does, and under a smaller budget every cut() refuses without reading the input, while window_at(), recovery's search,
+ * does not consult the core. Since the memo is a fact about the token set, a planner asked about another token set can
+ * answer wrongly. Byte certificates are not its business: the callers decide when windows are consulted at all.
  */
 class Window_planner
 {
@@ -469,7 +469,7 @@ private:
     {
         const auto core{simulator.mandatory_core()};
 
-        if (core.size() + 1 > longest_ || floor >= barren_)
+        if (core.size() + 1 > longest_)
         {
             return std::nullopt;
         }
@@ -482,21 +482,15 @@ private:
 
         std::size_t cursor{floor};
 
-        std::size_t latest{floor};
-
-        // Advances the cursor past the occurrence it returns, and tightens the barren offset once none is left.
+        // Advances the cursor past the occurrence it returns.
         const auto next_occurrence{[&]() -> std::optional<std::size_t> {
             for (; cursor + core.size() <= size; ++cursor)
             {
                 if (matches(cursor))
                 {
-                    latest = cursor + 1;
-
                     return cursor++;
                 }
             }
-
-            barren_ = std::min(barren_, latest);
 
             return std::nullopt;
         }};
@@ -548,11 +542,6 @@ private:
      * @brief The longest window the searches try, the window budget.
      */
     std::size_t longest_{longest_window};
-
-    /**
-     * @brief The offset at or after which no core occurrence begins, tightened by a scan that drains the input.
-     */
-    std::size_t barren_{std::numeric_limits<std::size_t>::max()};
 };
 
 } // namespace munch::core
