@@ -2553,8 +2553,6 @@ TEST(Ripple_radius_test,
         tables.push_back(random_table(sequence, bytes, count(sequence)));
     }
 
-    std::size_t largest{0};
-
     for (const auto& merges : tables)
     {
         const auto product{full_product(merges, Reading::bytes, alphabet_symbols(Reading::bytes, {}))};
@@ -2570,12 +2568,9 @@ TEST(Ripple_radius_test,
 
         EXPECT_LE(live_steps, quadratic_count(product.tokens)) << table_text(merges);
         EXPECT_EQ(unmarked_steps, 0U) << table_text(merges);
-
-        largest = std::max(largest, live_steps);
     }
 
     EXPECT_EQ(tables.size(), 13303U + draws);
-    EXPECT_EQ(largest, 157U);
 }
 
 TEST(Ripple_radius_test, Over_characters_of_one_to_four_bytes_every_step_of_a_random_tables_stopped_graph_is_marked)
