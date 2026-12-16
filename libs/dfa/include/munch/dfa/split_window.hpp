@@ -164,8 +164,8 @@ private:
      * @brief Reads the first byte into the cloud of every live state, blocked, taking the storage when the walk has
      *        none.
      *
-     * Each live state's hypothesis advances or dies as in step(), and a token begins at this byte wherever the initial
-     * state is live, since every live state is reachable from it and so some accepting state is live.
+     * Each live state's hypothesis advances or dies as in step(), and a token is tried from this byte when the initial
+     * state is live, as it is whenever any state is, since every live state is reachable from it.
      * @param byte The byte read.
      */
     void first_step(unsigned char byte);

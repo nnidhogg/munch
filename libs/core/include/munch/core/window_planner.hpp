@@ -36,7 +36,9 @@ namespace munch::core
  * compares the core again at every position from that floor where the whole core fits, as any cut() from that floor
  * does, and under a smaller budget every cut() refuses without reading the input, while window_at(), recovery's search,
  * does not consult the core. Since the memo is a fact about the token set, a planner asked about another token set can
- * answer wrongly. Byte certificates are not its business: the callers decide when windows are consulted at all.
+ * answer wrongly. Each position it reads is an offset of the iterator's own difference type, so a caller that hands in
+ * a size of its own keeps to the positions that type holds, as the size of a plan between two iterators does. Byte
+ * certificates are not its business: the callers decide when windows are consulted at all.
  */
 class Window_planner
 {
